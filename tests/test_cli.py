@@ -757,9 +757,13 @@ def _ledger_records():
 
     version = "2026-11-24T10:15:00Z"
     return [
-        LedgerRecord.done("gats", Stage.TEXT, "files/a.pdf", version, code_version="1.0", output_location="s3://o/a"),
-        LedgerRecord.failed("gats", Stage.TEXT, "files/b.pdf", version, code_version="1.0", reason="no text found"),
-        LedgerRecord.done("gats", Stage.CHUNK, "files/a.pdf", version, code_version="1.0"),
+        LedgerRecord.done(
+            "gats_business_cases", Stage.TEXT, "files/a.pdf", version, code_version="1.0", output_location="s3://o/a"
+        ),
+        LedgerRecord.failed(
+            "gats_business_cases", Stage.TEXT, "files/b.pdf", version, code_version="1.0", reason="no text found"
+        ),
+        LedgerRecord.done("gats_business_cases", Stage.CHUNK, "files/a.pdf", version, code_version="1.0"),
         LedgerRecord.done("other", Stage.TEXT, "files/z.pdf", version, code_version="1.0"),
     ]
 
@@ -767,7 +771,7 @@ def _ledger_records():
 def test_pipeline_ledger_list_shows_a_stages_records_and_failure_reasons(pipeline_ledger):
     pipeline_ledger.record(_ledger_records())
 
-    result = runner.invoke(app, ["pipeline", "ledger", "list", "--source", "gats", "--stage", "text"])
+    result = runner.invoke(app, ["pipeline", "ledger", "list", "--source", "gats_business_cases", "--stage", "text"])
 
     assert result.exit_code == 0
     assert "Table:  dia-pipeline-ledger-dev" in result.output
@@ -780,7 +784,9 @@ def test_pipeline_ledger_list_shows_a_stages_records_and_failure_reasons(pipelin
 def test_pipeline_ledger_list_can_show_only_failures(pipeline_ledger):
     pipeline_ledger.record(_ledger_records())
 
-    result = runner.invoke(app, ["pipeline", "ledger", "list", "-s", "gats", "--stage", "text", "--failed"])
+    result = runner.invoke(
+        app, ["pipeline", "ledger", "list", "-s", "gats_business_cases", "--stage", "text", "--failed"]
+    )
 
     assert "Count:  1" in result.output
     assert "files/b.pdf" in result.output
@@ -788,14 +794,14 @@ def test_pipeline_ledger_list_can_show_only_failures(pipeline_ledger):
 
 
 def test_pipeline_ledger_list_for_an_empty_stage_says_so(pipeline_ledger):
-    result = runner.invoke(app, ["pipeline", "ledger", "list", "--source", "gats", "--stage", "load"])
+    result = runner.invoke(app, ["pipeline", "ledger", "list", "--source", "gats_business_cases", "--stage", "load"])
 
     assert result.exit_code == 0
     assert "Count:  0" in result.output
 
 
 def test_pipeline_ledger_list_rejects_an_unknown_stage(pipeline_ledger):
-    result = runner.invoke(app, ["pipeline", "ledger", "list", "--source", "gats", "--stage", "nope"])
+    result = runner.invoke(app, ["pipeline", "ledger", "list", "--source", "gats_business_cases", "--stage", "nope"])
 
     assert result.exit_code == 2
     plain = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
@@ -803,10 +809,21 @@ def test_pipeline_ledger_list_rejects_an_unknown_stage(pipeline_ledger):
     assert "propositions" in plain
 
 
+@pytest.mark.parametrize("command", [["list", "--stage", "text"], ["status"]])
+def test_pipeline_ledger_commands_reject_a_source_that_is_not_a_graph_source(pipeline_ledger, command):
+    result = runner.invoke(app, ["pipeline", "ledger", command[0], "--source", "nope", *command[1:]])
+
+    assert result.exit_code == 2
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
+    assert "nope" in plain
+    assert "gats_business_cases" in plain
+    assert "dbr_reports" not in plain
+
+
 def test_pipeline_ledger_status_counts_done_and_failed_per_stage(pipeline_ledger):
     pipeline_ledger.record(_ledger_records())
 
-    result = runner.invoke(app, ["pipeline", "ledger", "status", "--source", "gats"])
+    result = runner.invoke(app, ["pipeline", "ledger", "status", "--source", "gats_business_cases"])
 
     assert result.exit_code == 0
     lines = {line.split()[0]: line.split()[1:] for line in result.output.splitlines() if line.startswith("  ")}

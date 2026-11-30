@@ -40,6 +40,9 @@ from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
+import boto3
+from boto3.dynamodb.conditions import Key
+
 if TYPE_CHECKING:
     from dia.naming import Names
 
@@ -224,16 +227,14 @@ class DynamoLedger:
     @classmethod
     def from_names(cls, names: Names) -> DynamoLedger:
         """The ledger table of the deployment `names` is for, using the active AWS credentials."""
-        import boto3
-
+        # Imported here because `dia.naming` takes about 0.7s to import, and this module is imported by every
+        # `dia` command.
         from dia.naming import REGION
 
         return cls(boto3.resource("dynamodb", region_name=REGION).Table(names("pipeline-ledger")))
 
     def records(self, source: str, stage: Stage) -> list[LedgerRecord]:
         """Every record of this source and stage, read in one consistent query, following its pages."""
-        from boto3.dynamodb.conditions import Key
-
         found: list[LedgerRecord] = []
         query: dict[str, Any] = {
             "KeyConditionExpression": Key("pk").eq(_partition(source, stage)),
@@ -267,9 +268,12 @@ class LocalLedger:
         if not path.exists():
             return {}
         try:
-            return json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8"))
         except ValueError as error:
             raise LedgerError(f"{path} is not a ledger file: {error}") from error
+        if not isinstance(data, dict):
+            raise LedgerError(f"{path} is not a ledger file: expected a JSON object, found {type(data).__name__}")
+        return data
 
     def records(self, source: str, stage: Stage) -> list[LedgerRecord]:
         """Every record of this source and stage."""

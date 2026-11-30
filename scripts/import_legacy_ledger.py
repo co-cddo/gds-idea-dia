@@ -7,11 +7,12 @@ every stage, at the version the document has now.
 
     uv run python scripts/import_legacy_ledger.py output/metadata/file_reference_mapping_new_v2.json
     uv run python scripts/import_legacy_ledger.py output/metadata/file_reference_mapping_new_v2.json --write
+    uv run python scripts/import_legacy_ledger.py output/metadata/file_reference_mapping_new_v2.json --write --yes
 
 Run it with dev credentials. It reads the documents bucket through the cross-account role and
 writes only to the dev pipeline ledger. It is a dry run unless given `--write`, and it asks
-before writing. A document or stage that already has a record is left alone, so it can be run
-again. Entries whose file is not in the bucket are skipped and listed in
+before writing (`--yes` skips the question). A document or stage that already has a record is left
+alone, so it can be run again. Entries whose file is not in the bucket are skipped and listed in
 `./output/ledger/legacy-import-not-found.csv`.
 """
 
@@ -108,13 +109,16 @@ def run(
     found = [name for name in names if prefix + name in versions]
     not_found = [name for name in names if prefix + name not in versions]
 
-    wanted = [
-        LedgerRecord.done(SOURCE, stage, prefix + name, versions[prefix + name], code_version=LEGACY_CODE_VERSION)
-        for stage in Stage
-        for name in found
-    ]
-    present = {stage: {(r.document_key, r.version) for r in ledger.records(SOURCE, stage)} for stage in Stage}
-    missing = [r for r in wanted if (r.document_key, r.version) not in present[r.stage]]
+    wanted: list[LedgerRecord] = []
+    missing: list[LedgerRecord] = []
+    for stage in Stage:
+        already = {(r.document_key, r.version) for r in ledger.records(SOURCE, stage)}
+        for name in found:
+            key = prefix + name
+            record = LedgerRecord.done(SOURCE, stage, key, versions[key], code_version=LEGACY_CODE_VERSION)
+            wanted.append(record)
+            if (key, record.version) not in already:
+                missing.append(record)
 
     written = 0
     if write and missing and confirm(f"Write {len(missing)} records to the ledger?"):
@@ -141,6 +145,7 @@ def write_not_found(names: list[str], path: Path = NOT_FOUND_REPORT) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the import from the command line and return the exit code: 0, or 1 if it could not run."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("mapping", type=Path, help="The old ledger: a JSON map of file_reference to file name.")
     parser.add_argument("--write", action="store_true", help="Write the missing records, after asking.")

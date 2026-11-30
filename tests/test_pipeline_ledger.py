@@ -147,6 +147,19 @@ def test_a_local_file_that_is_not_a_ledger_is_an_error_not_an_empty_ledger(tmp_p
         ledger.records(SOURCE, Stage.TEXT)
 
 
+@pytest.mark.parametrize("text", ["[]", '"x"', "3", "null"])
+def test_a_local_file_that_is_valid_json_but_not_an_object_is_an_error(tmp_path, text):
+    ledger = LocalLedger(tmp_path)
+    ledger.record([_done()])
+    (path,) = tmp_path.glob("*.json")
+    path.write_text(text)
+
+    with pytest.raises(LedgerError, match="expected a JSON object"):
+        ledger.records(SOURCE, Stage.TEXT)
+    with pytest.raises(LedgerError, match="expected a JSON object"):
+        ledger.record([_done("files/b.pdf")])
+
+
 def test_a_local_save_leaves_no_temporary_file(tmp_path):
     LocalLedger(tmp_path).record([_done()])
     assert [p.suffix for p in tmp_path.iterdir()] == [".json"]

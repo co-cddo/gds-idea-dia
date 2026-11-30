@@ -11,6 +11,7 @@ from dia import __version__
 from dia.pipeline_ledger import Stage
 
 if TYPE_CHECKING:
+    from dia.pipeline_ledger import LedgerRecord
     from dia.sources.sidecar_plan import SidecarPlan
 
 app = typer.Typer(
@@ -170,9 +171,24 @@ def _discover_sources(ledger) -> set[str]:
     return {record["source_name"] for record in ledger.list_all_records() if record.get("source_name")}
 
 
+def _check_graph_source(source: str) -> str:
+    """Accept only a source that goes through the graph pipeline, and list them if it is not one."""
+    from dia.sources.definitions import graph_sources
+
+    valid = sorted(graph_sources())
+    if source not in valid:
+        raise typer.BadParameter(f"{source!r} is not a graph source. Use one of: {', '.join(valid)}.")
+    return source
+
+
 @pipeline_ledger_app.command("list")
 def pipeline_ledger_list(
-    source: Annotated[str, typer.Option("--source", "-s", help="The source's key, such as gats_business_cases.")],
+    source: Annotated[
+        str,
+        typer.Option(
+            "--source", "-s", callback=_check_graph_source, help="A graph source's key, such as gats_business_cases."
+        ),
+    ],
     stage: Annotated[Stage, typer.Option("--stage", help="The stage to list.")],
     failed: Annotated[bool, typer.Option("--failed", help="Only the documents that failed.")] = False,
 ) -> None:
@@ -184,7 +200,7 @@ def pipeline_ledger_list(
     from dia.pipeline_ledger import DynamoLedger, Status
 
     names = current_names()
-    records = DynamoLedger.from_names(names).records(source, stage)
+    records: list[LedgerRecord] = DynamoLedger.from_names(names).records(source, stage)
     if failed:
         records = [record for record in records if record.status is Status.FAILED]
 
@@ -201,7 +217,12 @@ def pipeline_ledger_list(
 
 @pipeline_ledger_app.command("status")
 def pipeline_ledger_status(
-    source: Annotated[str, typer.Option("--source", "-s", help="The source's key, such as gats_business_cases.")],
+    source: Annotated[
+        str,
+        typer.Option(
+            "--source", "-s", callback=_check_graph_source, help="A graph source's key, such as gats_business_cases."
+        ),
+    ],
 ) -> None:
     """Count the documents done and failed at each stage for a source.
 
