@@ -160,6 +160,18 @@ def is_sidecar_key(key: str) -> bool:
     return key.endswith(SIDECAR_SUFFIX)
 
 
+def is_document_key(key: str) -> bool:
+    """Whether an S3 key is a document: not a sidecar and not any other `.json` file.
+
+    Args:
+        key: Any key under a source's prefix.
+
+    Returns:
+        False for a sidecar and for any other `.json` file, which are not documents.
+    """
+    return not is_sidecar_key(key) and not key.lower().endswith(".json")
+
+
 def to_json(sidecar: Sidecar) -> str:
     """Write a sidecar in Bedrock's format, leaving out the fields that are not set.
 

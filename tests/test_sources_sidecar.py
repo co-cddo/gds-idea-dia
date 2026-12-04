@@ -13,6 +13,7 @@ from dia.sources.sidecar import (
     SidecarError,
     check,
     from_json,
+    is_document_key,
     is_sidecar_key,
     parse_date,
     sidecar_key,
@@ -48,6 +49,20 @@ def test_sidecar_key_keeps_spaces_and_nested_folders():
 )
 def test_is_sidecar_key(key, expected):
     assert is_sidecar_key(key) is expected
+
+
+@pytest.mark.parametrize(
+    ("key", "expected"),
+    [
+        ("files/a.pdf", True),
+        ("files/a.PPTX", True),
+        ("files/a.pdf.metadata.json", False),
+        ("files/notes.json", False),
+        ("files/NOTES.JSON", False),
+    ],
+)
+def test_is_document_key(key, expected):
+    assert is_document_key(key) is expected
 
 
 def test_sidecar_key_rejects_an_empty_key():

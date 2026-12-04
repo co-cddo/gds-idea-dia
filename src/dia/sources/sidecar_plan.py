@@ -36,7 +36,7 @@ from dia.sources.gats_sidecars import (
     unreadable_date,
     unrecognised_submitter,
 )
-from dia.sources.sidecar import Sidecar, SidecarError, from_json, is_sidecar_key, sidecar_key
+from dia.sources.sidecar import Sidecar, SidecarError, from_json, is_document_key, is_sidecar_key, sidecar_key
 
 # The file types the text stage reads. Other types get no label of their own until a step reads them.
 BASIC_LABEL_EXTENSIONS = (".pdf", ".docx")
@@ -126,11 +126,6 @@ class SidecarPlan:
     def count(self, outcome: Outcome) -> int:
         """How many documents got this outcome."""
         return sum(1 for value in self.outcomes.values() if value is outcome)
-
-
-def _is_document_key(key: str) -> bool:
-    """Whether a key in the bucket is a document: not a sidecar and not any other `.json` file."""
-    return not is_sidecar_key(key) and not key.lower().endswith(".json")
 
 
 def _classify_old_label(text: str | None, cases: Mapping[str, Sidecar]) -> _Target:
@@ -309,7 +304,7 @@ def plan(
 
     keys = set(bucket_keys)
     labels = {key for key in keys if is_sidecar_key(key)}
-    bucket_documents = {key for key in keys if _is_document_key(key)}
+    bucket_documents = {key for key in keys if is_document_key(key)}
     restricted = limit is not None or departments is not None
 
     chosen = choose_documents(export.listed, limit, departments)
