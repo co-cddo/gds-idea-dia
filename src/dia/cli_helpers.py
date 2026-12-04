@@ -42,3 +42,22 @@ def current_names() -> Names:
         typer.Exit: If the account is not recognised.
     """
     return Names(detect_environment())
+
+
+def remote_run_warning(environment: DeploymentEnvironment, limit: int | None) -> str | None:
+    """Why starting a task that changes real state needs a confirmation, or None if it does not.
+
+    Every run in production asks. A run in dev asks unless it has a `--limit`.
+
+    Args:
+        environment: The environment the task will run in.
+        limit: The command's `--limit`, if it has one.
+
+    Returns:
+        The warning to show before asking, or None.
+    """
+    if environment == DeploymentEnvironment.PRODUCTION:
+        return "This runs in PRODUCTION. It writes to the production ledger and buckets."
+    if limit is None:
+        return "No --limit: this does every pending document, which can be thousands and take hours."
+    return None
