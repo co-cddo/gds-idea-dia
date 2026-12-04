@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, PropertyMock
 
 import pytest
 
-from dia.extractors import DocxExtractor, PdfExtractor, get_extractor
+from dia.extractors import DocxExtractor, PdfExtractor, content_type_for, get_extractor
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -177,3 +177,27 @@ def test_docx_format_table_malformed_row_is_skipped():
 
     assert "| hello |" in result
     assert result.strip() == "| hello |"
+
+
+# --- content_type_for ---
+
+
+@pytest.mark.parametrize(
+    ("key", "content_type"),
+    [
+        ("files/HMRC case.pdf", "application/pdf"),
+        ("files/HMRC case.PDF", "application/pdf"),
+        ("a.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+        ("files/Business Case, v2.Docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+    ],
+)
+def test_content_type_for_supported_extensions(key, content_type):
+    assert content_type_for(key) == content_type
+    assert get_extractor(content_type_for(key)) is not None
+
+
+@pytest.mark.parametrize(
+    "key", ["files/a.pptx", "files/a.doc", "files/a.xlsx", "files/a.png", "files/noext", "files/", ""]
+)
+def test_content_type_for_unsupported_is_none(key):
+    assert content_type_for(key) is None
