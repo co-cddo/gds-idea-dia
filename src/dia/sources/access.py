@@ -86,7 +86,8 @@ def narrowed_session(role_arn: str, sts_client: Any, location: ResolvedLocation,
     refreshable = RefreshableCredentials.create_from_metadata(
         metadata=fetch(), refresh_using=fetch, method="sts-assume-role"
     )
-    # boto3 has no public way to give a session refreshing credentials: this is the usual one.
+    # boto3 has no public way to give a session refreshing credentials: this is the usual one. It is a private
+    # attribute, so `tests/test_source_access.py` checks that credentials really are fetched again near expiry.
     botocore_session = get_session()
     botocore_session._credentials = refreshable  # noqa: SLF001
     return boto3.Session(botocore_session=botocore_session, region_name=REGION)
