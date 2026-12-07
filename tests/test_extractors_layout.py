@@ -3,6 +3,7 @@
 from io import BytesIO
 
 import docx
+from docx.oxml.ns import qn
 
 from dia.extractors import DocxExtractor, PdfExtractor
 
@@ -113,6 +114,42 @@ def test_pdf_two_tables_each_stay_where_they_are():
     assert positions == sorted(positions)
 
 
+def test_pdf_a_table_has_a_blank_line_on_each_side():
+    result = PdfExtractor().extract(_pdf(_page_with_a_table("Heading above", "Paragraph below")))
+
+    assert "Heading above\n\n| Name | Value |" in result
+    assert "| Beta | 200 |\n\nParagraph below" in result
+
+
+def test_pdf_two_tables_with_no_text_between_them_are_two_blocks():
+    first = [_grid(72, 700, WIDTHS, 2), _cells(72, 700, WIDTHS, [["One", "1"], ["Two", "2"]])]
+    second = [_grid(72, 600, WIDTHS, 2), _cells(72, 600, WIDTHS, [["Three", "3"], ["Four", "4"]])]
+
+    result = PdfExtractor().extract(_pdf("\n".join([*first, *second])))
+
+    assert result == "| One | 1 |\n| Two | 2 |\n\n| Three | 3 |\n| Four | 4 |"
+
+
+def test_pdf_a_page_of_only_a_table_is_just_the_table():
+    page = "\n".join([_grid(72, 700, WIDTHS, 2), _cells(72, 700, WIDTHS, [["Name", "Value"], ["Alpha", "100"]])])
+
+    assert PdfExtractor().extract(_pdf(page)) == "| Name | Value |\n| Alpha | 100 |"
+
+
+def test_pdf_a_table_at_the_end_of_a_page_is_separated_from_the_next_pages_text():
+    page = "\n".join([_grid(72, 700, WIDTHS, 2), _cells(72, 700, WIDTHS, [["Name", "Value"], ["Alpha", "100"]])])
+
+    result = PdfExtractor().extract(_pdf(page, _text(72, 700, "Next page")))
+
+    assert result.endswith("| Alpha | 100 |\n\nNext page")
+
+
+def test_pdf_text_lines_are_still_one_per_line():
+    page = "\n".join([_text(72, 700, "First line"), _text(72, 680, "Second line")])
+
+    assert PdfExtractor().extract(_pdf(page)) == "First line\nSecond line"
+
+
 def test_pdf_pages_come_one_after_another():
     result = PdfExtractor().extract(_pdf(_page_with_a_table("First page", "end one"), _text(72, 700, "Second page")))
 
@@ -196,6 +233,22 @@ def test_docx_two_cells_with_the_same_text_that_are_not_merged_are_both_kept():
         table.cell(0, 1).text = "Yes"
 
     assert DocxExtractor().extract(_docx(build)) == "| Yes | Yes |"
+
+
+def test_docx_a_row_python_docx_cannot_read_is_skipped_and_the_rest_is_kept():
+    """A vertical merge marked "continue" in a table's first row has no cell above it to continue."""
+
+    def build(document):
+        table = document.add_table(rows=3, cols=2)
+        for r in range(3):
+            for c in range(2):
+                table.cell(r, c).text = f"r{r}c{c}"
+        first_cell = table._tbl.tr_lst[0].tc_lst[0]
+        first_cell.get_or_add_tcPr().append(first_cell.tcPr.makeelement(qn("w:vMerge"), {qn("w:val"): "continue"}))
+
+    result = DocxExtractor().extract(_docx(build))
+
+    assert result.splitlines() == ["| r1c0 | r1c1 |", "| r2c0 | r2c1 |"]
 
 
 def test_docx_empty_paragraphs_and_empty_tables_are_left_out():
