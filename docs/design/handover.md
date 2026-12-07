@@ -240,6 +240,8 @@ State when this was written, with `dev` at #88 (the pipeline ledger, step 9). Ch
     A grid that fails the test stays ordinary text. Text beside a table, at its height, comes after it.
   - Word (`extractors/docx.py`): paragraphs and tables in document order; a merged cell is written once
     (the other positions it covers are empty cells).
+  - PDF: a table has a blank line on each side, so two tables with no text between them stay two
+    blocks and do not read as one long table.
   - Both: cells are one line, `|` is escaped, empty rows and columns are dropped. The
     `--- Page N Tables ---` and `--- Document Text ---` markers are gone (nothing read them).
   - On the 14 real PDFs from the local trial, words fell from 102,768 to 74,613 (27%), with table text
