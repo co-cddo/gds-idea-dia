@@ -227,7 +227,7 @@ State when this was written, with `dev` at #88 (the pipeline ledger, step 9). Ch
   `--yes`; the task knows it is remote from `running_in_ecs_task()`, and `--ignore-ledger` is
   refused in a task. The text stage is GATS only for now (`SOURCE_NAME`). The task image imports the
   new modules (`TASK_MODULES`, including `dia.extractors`, which proves `pdfplumber` and `python-docx`
-  are in the image). **Not done yet:** PR 2, the deletions listed in the plan, and a real run.
+  are in the image). **Not done yet:** a real run as a task.
 
 - **Extractors: text and tables once, in reading order (PR 3, on top of PR 1).** The PDF extractor
   wrote each table as markdown and then the page text, which already holds the table's text, so every
@@ -255,10 +255,14 @@ State when this was written, with `dev` at #88 (the pipeline ledger, step 9). Ch
 
 **Not started:** every stage after the text stage.
 
-**Old code still in the repo.** The rest of `src/dia` is the first build: `extract-text`
-and its runner, `sources/known.py`, `DataSource`, the `metadata` package, the old
-ledger and its CLI, writers, filters, and the agent. Only the old text stage ever ran
-(see `docs/extract-text.md`). It is disposable: each PR removes what it replaces.
+**Old code removed (the deletions PR).** `extract-text` and its runner, `sources/known.py`,
+`sources/protocol.py`, `sources/s3.py`, `DataSource` and `DocumentReference` (so `dia/types.py`), the
+`metadata` package, the old ledger and its `dia ledger` commands, the filters, `TextExtractionConfig`
+and `docs/extract-text.md` are gone, about 4,900 lines. The old DynamoDB table `dia-ledger-{phase}` is
+still deployed (CDK retains it, and the task role still has a grant on it): drop it in a later infra
+PR, since deleting a table is destructive. Still the first build, and for later steps to replace or keep:
+`writers/`, `graph_extraction_*`, `embeddings/`, `clients/`, and the agent. `src/dia/processing/` and
+`src/dia/text/` are empty packages that nothing imports.
 
 ## 2. What to do next
 
@@ -269,9 +273,8 @@ Follow section 7 of the spec. In short, the order is:
    are in the prod bucket (see section 1).
 3. **The minimal ledger.** Built (`dia.pipeline_ledger`), with `open_ledger` and the `dia pipeline ledger`
    commands. The legacy import has been run in dev.
-4. **S3 reader and the text stage** (`dia pipeline text`), which delete `known.py`, `DataSource`,
-   `extract-text` and the old metadata package. **PR 1 (the new code) is built; next are a real run
-   in dev (`--limit 3` locally, then `--remote --limit 10`) and PR 2, the deletions. The plan is below.**
+4. **S3 reader and the text stage** (`dia pipeline text`). **Built, and the old code it replaces is
+   removed. Next is a real run in dev (`--limit 3` locally, then `--remote --limit 10`). The plan is below.**
 5. **Chunk, propositions, topics, validate, embed, load**, then check the result with
    the agent.
 
@@ -279,8 +282,8 @@ Then harden the ledger and CLI, and scale up to all of GATS and the other source
 
 ### Plan for step 10: the S3 reader and the text stage
 
-Reviewed against the code and settled in a design session. PR 1 (the new code) is built, as
-described in section 1; PR 2 (the deletions) is not. Before starting: run `gh pr list` and
+Reviewed against the code and settled in a design session. The new code is built, as
+described in section 1, and the old code it replaces is removed. Before starting: run `gh pr list` and
 `git log origin/dev`.
 
 The legacy ledger import (section 1) has been run in dev: 5,888 documents are already done for the
@@ -393,44 +396,14 @@ The task role already has read and write on `TEXT_EXTRACTED` and the pipeline le
 writable buckets without naming them, and use a placeholder source bucket for prod: add tests that
 name `TEXT_EXTRACTED` and check the real GATS bucket.
 
-**What it deletes.** Counted with `wc -l`: about 1,780 lines of source, 2,990 of tests, and 231 of
-docs, about 5,000 in all, against about 900 added.
-
-| Delete | About |
-|---|---|
-| `src/dia/ledger/` (412), and `dia ledger list`, `clear`, `clone` in `cli.py` (`cli.py:56-171`, 116) | 530 |
-| `src/dia/metadata/` | 397 |
-| `sources/known.py`, `sources/protocol.py`, `sources/s3.py`, `DataSource` and `DocumentReference` in `types.py` | 158 |
-| `src/dia/filters/` | 45 |
-| `pipeline/text_extraction.py` and `pipeline/logging.py` | 303 |
-| `extract-text` and its helpers in `cli.py` (`cli.py:671-857`) | 187 |
-| Tests: `test_ledger*.py`, `test_metadata_*.py`, `test_filters.py`, `test_text_extraction*.py`, **`test_s3_document_source.py`** (198), the ledger and `extract-text` sections of `test_cli.py` (about 670), and parts of `test_pipeline_models.py` | about 2,990 |
-| `docs/extract-text.md` (231), and the `extract-text` lines in `README.md` (16, 124; the first links to the deleted doc) | 231 |
-
-**Edit, not just delete.** Both package `__init__.py` files import modules that are deleted, and every
-import under the package runs them first:
-- `src/dia/pipeline/__init__.py` imports `text_extraction`. Without the edit, `dia.pipeline.models`
-  (used by the graph adapter, the graph source and the new stage) fails to import.
-- `src/dia/sources/__init__.py` imports `known`, `protocol` and `s3`. Without the edit, everything
-  under `dia.sources` fails to import: `sidecar`, `definitions`, `gats_sidecars`, preflight, the CDK
-  stacks and the task image's smoke test. Reduce both to a docstring.
-
-**Dead code left behind, to remove in the same PR:** `TextExtractionConfig` (`config.py:59-68`) and its
-tests (`test_config.py:113-142`), and the `extract-text` mentions in `task/Dockerfile:62` and the
-comment at `pyproject.toml:43`. The old `dia-ledger-{phase}` table and its grant
-(`stacks/pipeline_task.py:196`, `test_task_role_can_use_the_ledger`) stay until an infra PR, since
-deleting a table is destructive.
-
-**Keep:** `extractors/` (reused; it imports only `pdfplumber` and `python-docx`, plus a comment about
-"the runner" at `pdf.py:38-40` to reword), `pipeline/models.py`, `dia.config` (`document_types.py`
-imports `ChunkingConfig`), `writers/` (see above), `graph_extraction_*` (step 12).
-
-**Order, each commit keeping the tests passing, as two PRs.**
-1. **New code (about +900):** the reader (lister with versions, labels, the extension mapping,
-   refreshing narrowed credentials); the stage, with injected clients and moto tests; the command,
-   with the confirmations and `TASK_MODULES`; the handover and spec.
-2. **Deletions (about -5,000):** the modules, the `__init__` edits, the tests, the dead config, the
-   docs.
+**The deletions (done).** About 4,900 lines removed, none added: `src/dia/ledger/`, `src/dia/metadata/`,
+`src/dia/filters/`, `sources/known.py`, `protocol.py` and `s3.py`, `dia/types.py`,
+`pipeline/text_extraction.py` and `logging.py`, the `extract-text` command and the `dia ledger`
+commands, `TextExtractionConfig`, their tests (about 3,000 lines) and `docs/extract-text.md`. Both
+package `__init__.py` files imported deleted modules, so they were reduced to a docstring. Kept:
+`extractors/`, `pipeline/models.py`, `dia.config` (`document_types.py` imports `ChunkingConfig`),
+`writers/`, `graph_extraction_*`. The old `dia-ledger-{phase}` table and its grant in
+`stacks/pipeline_task.py` stay until an infra PR.
 
 **Decided**
 - No `skipped` ledger status: unsupported types are counted and not recorded (above). The spec's
@@ -802,8 +775,7 @@ what you don't need.
   change real state, except `dia pipeline metadata --write`, which a local run with prod
   credentials uses to add sidecars to the GATS bucket (spec 3.5).
 - **Commands.** Pipeline commands live under `dia pipeline`, the agent under `dia
-  agent`. `extract-text` and the old `ledger` commands (`list`, `clear`, `clone`; `extract-text`
-  tells you to use `clone`) are still at the top level and go with the text stage. The new ledger's commands
+  agent`. The ledger's commands
   are `dia pipeline ledger`. `dia agent status` is effectively the agent's own
   preflight.
 - **Stages:** text, chunk, propositions, topics, validate, embed, load. Purge and prune

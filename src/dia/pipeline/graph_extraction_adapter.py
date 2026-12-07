@@ -20,8 +20,8 @@ BOOKKEEPING_METADATA_KEYS = ["key", "source_name", "content_type", "version", "e
 def to_document(output: TextExtractionOutput) -> Document:
     """Build a Document from a Stage 1 TextExtractionOutput.
 
-    `output.metadata` (department/alb/spend_id/etc, from Stage 1's
-    MetadataProvider) is left visible to the LLM and embeddings — it's
+    `output.metadata` (department/alb/spend_id/etc, the document's label,
+    written by Stage 1) is left visible to the LLM and embeddings — it's
     exactly the domain context graph extraction should see. Bookkeeping
     fields are attached to the Document (for traceability) but excluded
     from both via BOOKKEEPING_METADATA_KEYS.

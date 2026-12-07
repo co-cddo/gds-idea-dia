@@ -59,5 +59,5 @@ ENV PATH="/app/.venv/bin:$PATH" \
 USER nonroot
 WORKDIR /home/nonroot
 
-# A task supplies the command: `["pipeline", "preflight"]`, `["extract-text", "--source", "..."]`, ...
+# A task supplies the command: `["pipeline", "preflight"]`, `["pipeline", "text", "--limit", "10"]`, ...
 ENTRYPOINT ["dia"]
