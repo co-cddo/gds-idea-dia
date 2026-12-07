@@ -384,12 +384,9 @@ steps below.
     declared by the text stage (step 10), which is their first user.
   - A one-time script, `scripts/import_legacy_ledger.py`, marks the documents the old code put
     in the dev graph as done for every stage, from the old JSON ledger.
-- [ ] 10. **S3 reader and text stage** (`dia pipeline text`). The new code is built (PR 1); the
-  deletions below and a real run are not. Reads each document's
+- [ ] 10. **S3 reader and text stage** (`dia pipeline text`). Reads each document's
   sidecar and adds its fields to the extracted text; a document with no sidecar is
-  skipped and logged (and not recorded, so a later run picks it up once a label
-  exists), and unsupported file types are counted and not recorded, so they become
-  pending when a later step supports them. Empty text is a failure. Uses
+  skipped and logged, and unsupported file types are recorded, not failed. Uses
   refreshable cross-account credentials narrowed to the source's bucket and prefix (a
   session policy on `AssumeRole`: the shared role can read all of production, and a
   task's role-chained sessions last at most an hour). Removes `sources/known.py`,

@@ -20,19 +20,12 @@ import traceback
 TASK_MODULES = [
     "dia.cli",
     "dia.cli_helpers",
-    "dia.extractors",
     "dia.naming",
-    "dia.pipeline.text_stage",
-    "dia.pipeline_ledger",
     "dia.preflight",
     "dia.remote",
     "dia.runtime_config",
-    "dia.sources.access",
     "dia.sources.definitions",
-    "dia.sources.document_listing",
-    "dia.sources.gats_sidecars",
     "dia.sources.models",
-    "dia.writers",
 ]
 
 

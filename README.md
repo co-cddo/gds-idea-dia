@@ -16,7 +16,6 @@ uv run dia --version
 - [`dia extract-text`](docs/extract-text.md) — Stage 1: extract text from documents in a source
 - `dia pipeline preflight` — check that this process can do what the pipeline needs (see below)
 - `dia pipeline metadata` — label the GATS documents from the exports: a dry run, or with `--write` the real thing (see below)
-- `dia pipeline text` — Stage 1 of the graph: extract the text of the GATS documents, with each one's label (see below)
 - `dia pipeline ledger list` and `status` — see what each stage has done to each document (see below)
 
 ### Metadata labels
@@ -106,29 +105,6 @@ laptop, the name is built from the environment: `dia-runtime-config-<phase>`.
 The parameter is written by the pipeline task stack (`stacks/pipeline_task.py`),
 so the "runtime config" check fails in an account until that stack has been
 deployed there. Your own role also needs `ssm:GetParameter` on it.
-
-### The text stage
-
-```bash
-uv run dia pipeline text --limit 3                       # a local run: reads the real bucket, writes only to ./output/
-uv run dia pipeline text --limit 10 --remote             # the same, as a task, with the real ledger and bucket
-uv run dia pipeline text --limit 10 --remote --no-wait   # start the task and return without following it
-uv run dia pipeline text --departments "HM Revenue and Customs" --retry-failed
-```
-
-It lists the documents bucket, skips what the ledger already has at its current version, reads the
-label of each PDF and Word file, extracts the text and writes one JSON per document to
-`./output/text-extracted/gats_business_cases/` (or, with `--remote`, the text-extracted bucket). A
-document is recorded as done only after its output is written. Files that are not PDF or Word are
-counted and left alone. A document with no label, or a label that does not parse, is reported and not
-recorded, so fixing the label is enough for the next run. A document whose text cannot be extracted
-is recorded as failed and skipped until it changes or you pass `--retry-failed`. `--limit N` does the
-N newest by label date. `--ignore-ledger` (local only) starts from an empty ledger. A `--remote` run
-asks first, in dev unless there is a `--limit`, and always in production (`--yes` skips).
-
-`--remote` runs the image that is deployed (the task definition's), not your working tree. A new or
-changed command only works with `--remote` after the change is merged to `dev` and CI has deployed
-it; before that the task stops with "No such command". Try it with a local run first.
 
 ### The pipeline ledger
 
