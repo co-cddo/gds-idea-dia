@@ -23,7 +23,7 @@ from dia.naming import REGION
 from dia.sources.models import ResolvedLocation
 
 
-def read_only_policy(bucket: str, prefix: str) -> dict[str, Any]:
+def build_read_only_policy(bucket: str, prefix: str) -> dict[str, Any]:
     """The session policy that allows reading one bucket's objects under a prefix, and nothing else.
 
     A session policy only narrows what the role allows, so this cannot grant more than the
@@ -65,12 +65,12 @@ def narrowed_session(role_arn: str, sts_client: Any, location: ResolvedLocation,
         session_name: Names the role session, which shows in CloudTrail.
 
     Returns:
-        A session whose credentials are assumed with a session policy from `read_only_policy`.
+        A session whose credentials are assumed with a session policy from `build_read_only_policy`.
 
     Raises:
         botocore.exceptions.ClientError: If the role cannot be assumed, now or on a later refresh.
     """
-    policy = json.dumps(read_only_policy(location.bucket, location.prefix))
+    policy = json.dumps(build_read_only_policy(location.bucket, location.prefix))
 
     def fetch() -> dict[str, Any]:
         credentials = sts_client.assume_role(RoleArn=role_arn, RoleSessionName=session_name, Policy=policy)[
