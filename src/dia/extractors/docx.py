@@ -2,6 +2,7 @@
 
 import logging
 from io import BytesIO
+from typing import TYPE_CHECKING
 
 import docx
 from docx.oxml.ns import qn
@@ -9,6 +10,9 @@ from docx.table import Table
 from docx.text.paragraph import Paragraph
 
 from dia.extractors.tables import tidy, to_markdown
+
+if TYPE_CHECKING:
+    from docx.table import _Cell
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +56,13 @@ class DocxExtractor:
         return rows
 
     @staticmethod
-    def _text_once(cell, seen: set) -> str:
+    def _text_once(cell: "_Cell", seen: set) -> str:
+        """The cell's text, or nothing if this cell has already been written in this table.
+
+        A merged cell is the same `<w:tc>` element at every position it covers. `_tc` is private in
+        python-docx, but the only way to tell them apart: the merged-cell tests in
+        `tests/test_extractors_layout.py` fail if an upgrade changes it.
+        """
         if cell._tc in seen:
             return ""
         seen.add(cell._tc)
