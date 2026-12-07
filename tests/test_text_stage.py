@@ -2,7 +2,7 @@
 
 import json
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import boto3
 import pytest
@@ -348,6 +348,15 @@ def test_labels_of_documents_already_done_are_not_read(s3, ledger, writer):
 
     assert "files/done.pdf.metadata.json" not in spy.read
     assert "files/new.pdf.metadata.json" in spy.read
+
+
+def test_a_limit_below_one_is_refused_before_anything_is_listed_or_read(ledger, writer):
+    client = MagicMock()
+
+    with pytest.raises(ValueError, match="limit"):
+        _run(client, ledger, writer, limit=0)
+
+    assert client.mock_calls == []
 
 
 def test_a_limit_below_one_is_refused(s3, ledger, writer):

@@ -28,6 +28,7 @@ from collections.abc import Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any
 
 from botocore.exceptions import ClientError
@@ -102,10 +103,6 @@ def _read_sidecars(s3_client: Any, bucket: str, keys: Iterable[str], summary: Te
     return sidecars
 
 
-class _MissingError(Exception):
-    """A document was deleted after it was listed."""
-
-
 def _extract_and_write(
     key: str,
     version: str,
@@ -117,12 +114,14 @@ def _extract_and_write(
     writer: OutputWriter,
     output_root: str,
     code_version: str,
-) -> LedgerRecord:
+) -> LedgerRecord | None:
     """Do one document: download, extract, write its output, and return its ledger record.
+
+    Returns:
+        The record, or None if the document was deleted after it was listed (nothing is recorded).
 
     Raises:
         ValueError: If no extractor reads this type of file.
-        _MissingError: If the document no longer exists.
         botocore.exceptions.ClientError: If S3 cannot be read.
         Exception: Whatever the writer raises. The document is then not recorded.
     """
@@ -134,7 +133,8 @@ def _extract_and_write(
         content = s3_client.get_object(Bucket=location.bucket, Key=key)["Body"].read()
     except ClientError as error:
         if error.response.get("Error", {}).get("Code") in _MISSING_KEY_CODES:
-            raise _MissingError(key) from error
+            logger.warning("%s was deleted after it was listed", key)
+            return None
         raise
 
     try:
@@ -209,6 +209,9 @@ def run_text_stage(
             the error stay recorded.
         ValueError: If `limit` is less than 1.
     """
+    if limit is not None and limit < 1:
+        raise ValueError("limit must be at least 1")
+
     summary = TextRunSummary()
     listing = list_documents(s3_client, location.bucket, location.prefix)
     summary.listed = len(listing.versions)
@@ -229,29 +232,29 @@ def run_text_stage(
     chosen: Mapping[str, Sidecar] = choose_documents(sidecars, limit, departments)
     summary.attempted = len(chosen)
 
+    extract = partial(
+        _extract_and_write,
+        source=source,
+        location=location,
+        s3_client=s3_client,
+        writer=writer,
+        output_root=output_root,
+        code_version=code_version,
+    )
+
     def do(key: str) -> LedgerRecord | None:
-        try:
-            return _extract_and_write(
-                key,
-                listing.versions[key],
-                chosen[key],
-                source=source,
-                location=location,
-                s3_client=s3_client,
-                writer=writer,
-                output_root=output_root,
-                code_version=code_version,
-            )
-        except _MissingError:
-            logger.warning("%s was deleted after it was listed", key)
-            return None
+        return extract(key, listing.versions[key], chosen[key])
 
     keys = list(chosen)
     with ThreadPoolExecutor(workers) as pool:
         for start in range(0, len(keys), batch_size):
-            results = [record for record in pool.map(do, keys[start : start + batch_size]) if record is not None]
-            summary.missing += len(keys[start : start + batch_size]) - len(results)
-            ledger.record(results)
-            summary.done += sum(1 for record in results if record.reason is None)
-            summary.failed += [(record.document_key, record.reason) for record in results if record.reason]
+            results = list(pool.map(do, keys[start : start + batch_size]))
+            ledger.record([record for record in results if record is not None])
+            for record in results:
+                if record is None:
+                    summary.missing += 1
+                elif record.reason is not None:
+                    summary.failed.append((record.document_key, record.reason))
+                else:
+                    summary.done += 1
     return summary
