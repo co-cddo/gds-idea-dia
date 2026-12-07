@@ -2,7 +2,7 @@
 
 For one source, a run:
 
-1. Lists the bucket once (`list_documents`): each readable document and its version, which of
+1. Lists the bucket once (`list_prefix`): each readable document and its version, which of
    them have a label, and a count of the files no extractor reads.
 2. Leaves out the documents the ledger already has at their current version (`pending`).
 3. Reads the labels of the pending documents that have one, and picks the ones to do:
@@ -36,7 +36,7 @@ from botocore.exceptions import ClientError
 from dia.extractors import content_type_for, get_extractor
 from dia.pipeline.models import TextExtractionOutput
 from dia.pipeline_ledger import LedgerRecord, PipelineLedger, Stage, pending
-from dia.sources.document_listing import list_documents
+from dia.sources.document_listing import list_prefix
 from dia.sources.gats_sidecars import choose_documents, read_labels, unmatched_departments
 from dia.sources.models import ResolvedLocation
 from dia.sources.sidecar import Sidecar, SidecarError, from_json, sidecar_key
@@ -213,7 +213,7 @@ def run_text_stage(
         raise ValueError("limit must be at least 1")
 
     summary = TextRunSummary()
-    listing = list_documents(s3_client, location.bucket, location.prefix)
+    listing = list_prefix(s3_client, location.bucket, location.prefix)
     summary.listed = len(listing.versions)
     summary.unsupported = listing.unsupported
 
