@@ -141,6 +141,19 @@ def test_failures_and_bad_labels_are_listed_and_the_exit_code_is_still_zero(s3, 
     assert "fix the label" in out
 
 
+def test_a_failure_while_setting_up_does_not_claim_documents_were_recorded(s3, ledger):
+    denied = ClientError({"Error": {"Code": "AccessDenied", "Message": "Access Denied"}}, "Query")
+    ledger.opened.side_effect = denied
+
+    with _as(PROD):
+        result = _run()
+
+    assert result.exit_code == 1
+    assert "could not start the run" in result.output
+    assert "AccessDenied" in result.output
+    assert "stay recorded" not in result.output
+
+
 def test_an_s3_error_stops_the_run_with_a_message_and_exit_code_1(s3, ledger):
     denied = ClientError({"Error": {"Code": "AccessDenied", "Message": "Access Denied"}}, "ListObjectsV2")
     with _as(PROD), patch("dia.pipeline.text_stage.run_text_stage", side_effect=denied):

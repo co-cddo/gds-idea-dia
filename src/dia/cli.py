@@ -11,9 +11,11 @@ from dia import __version__
 from dia.pipeline_ledger import Stage
 
 if TYPE_CHECKING:
+    from dia.naming import Names
     from dia.pipeline.text_stage import TextRunSummary
     from dia.pipeline_ledger import LedgerRecord
     from dia.sources.sidecar_plan import SidecarPlan
+    from dia.writers import OutputWriter
 
 app = typer.Typer(
     name="dia",
@@ -660,9 +662,10 @@ def text(
             "--ignore-ledger only applies to a local run: it would redo documents the real ledger has.",
             param_hint="--ignore-ledger",
         )
-    wanted = _split_departments(departments)
+    wanted = _split_departments(departments)  # checks the value; a task parses `--departments` itself
 
     if remote:
+        # The task gets `--departments` as typed, not the parsed list.
         _start_text_task(limit, departments, retry_failed, yes=yes, wait=not no_wait)
         return
     _run_text_here(limit, wanted, ignore_ledger, retry_failed, in_task)
@@ -691,6 +694,30 @@ def _start_text_task(limit: int | None, departments: str | None, retry_failed: b
     _run_remote(command, wait=wait)
 
 
+def _text_outputs(names: "Names", in_task: bool, ignore_ledger: bool) -> tuple["OutputWriter", str, str]:
+    """Where a text run puts its results: the writer, the prefix recorded as each output's location, and a
+    description of the ledger for the header.
+
+    In a task that is the text-extracted bucket and the real ledger table. On a laptop it is `./output/` and a
+    copy of the ledger, so a local run never changes anything real.
+    """
+    import boto3
+
+    from dia.naming import REGION, Bucket
+    from dia.writers import LocalOutputWriter, S3OutputWriter
+
+    if in_task:
+        bucket = names(Bucket.TEXT_EXTRACTED)
+        writer = S3OutputWriter(bucket, boto3.client("s3", region_name=REGION))
+        return writer, f"s3://{bucket}", f"{names('pipeline-ledger')} (the real table)"
+    output_root = "output/text-extracted"
+    return (
+        LocalOutputWriter(output_root),
+        output_root,
+        "a copy in ./output/ledger/" + (" (empty)" if ignore_ledger else ""),
+    )
+
+
 def _run_text_here(
     limit: int | None, departments: list[str] | None, ignore_ledger: bool, retry_failed: bool, in_task: bool
 ) -> None:
@@ -701,7 +728,7 @@ def _run_text_here(
 
     from dia import __version__
     from dia.cli_helpers import detect_environment
-    from dia.naming import REGION, Bucket, Names
+    from dia.naming import REGION, Names
     from dia.pipeline.text_stage import BATCH_SIZE, WORKERS, run_text_stage
     from dia.pipeline_ledger import open_ledger
     from dia.runtime_config import RuntimeConfig
@@ -709,7 +736,6 @@ def _run_text_here(
     from dia.sources.definitions import SOURCES
     from dia.sources.gats_sidecars import SOURCE_NAME
     from dia.sources.models import resolve
-    from dia.writers import LocalOutputWriter, S3OutputWriter
 
     environment = detect_environment()
     names = Names(environment)
@@ -723,15 +749,7 @@ def _run_text_here(
             typer.echo("Error: the documents are read through the cross-account role, but the runtime config has none.")
             raise typer.Exit(code=1)
 
-    if in_task:
-        bucket = names(Bucket.TEXT_EXTRACTED)
-        output_root = f"s3://{bucket}"
-        writer = S3OutputWriter(bucket, boto3.client("s3", region_name=REGION))
-        ledger_where = f"{names('pipeline-ledger')} (the real table)"
-    else:
-        output_root = "output/text-extracted"
-        writer = LocalOutputWriter(output_root)
-        ledger_where = "a copy in ./output/ledger/" + (" (empty)" if ignore_ledger else "")
+    writer, output_root, ledger_where = _text_outputs(names, in_task, ignore_ledger)
 
     via = " (through the cross-account role)" if location.cross_account else ""
     typer.echo(f"Documents: s3://{location.bucket}/{location.prefix}{via}")
@@ -747,6 +765,11 @@ def _run_text_here(
             config=Config(max_pool_connections=max(16, WORKERS * 2)),
         )
         ledger = open_ledger(SOURCE_NAME, Stage.TEXT, names=names, remote=in_task, ignore_ledger=ignore_ledger)
+    except (ClientError, BotoCoreError) as e:
+        typer.echo(f"Error: could not start the run: {e}")
+        raise typer.Exit(code=1) from None
+
+    try:
         summary = run_text_stage(
             source=SOURCE_NAME,
             location=location,
@@ -772,7 +795,6 @@ def _run_text_here(
 
 def _print_text_summary(summary: "TextRunSummary") -> None:
     """Print what a text run did: the documents it found, what it left alone and why, and what it did."""
-
     from dia.sources.gats_sidecars import SOURCE_NAME
 
     def line(label: str, value: object) -> None:
