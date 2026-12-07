@@ -112,6 +112,7 @@ deployed there. Your own role also needs `ssm:GetParameter` on it.
 ```bash
 uv run dia pipeline text --limit 3                       # a local run: reads the real bucket, writes only to ./output/
 uv run dia pipeline text --limit 10 --remote             # the same, as a task, with the real ledger and bucket
+uv run dia pipeline text --limit 10 --remote --no-wait   # start the task and return without following it
 uv run dia pipeline text --departments "HM Revenue and Customs" --retry-failed
 ```
 
