@@ -47,7 +47,8 @@ def current_names() -> Names:
 def remote_run_warning(environment: DeploymentEnvironment, limit: int | None) -> str | None:
     """Why starting a task that changes real state needs a confirmation, or None if it does not.
 
-    Every run in production asks. A run in dev asks unless it has a `--limit`.
+    Every run in production asks. A run in dev asks unless it has a `--limit`. When both reasons
+    apply, the warning gives both.
 
     Args:
         environment: The environment the task will run in.
@@ -56,8 +57,9 @@ def remote_run_warning(environment: DeploymentEnvironment, limit: int | None) ->
     Returns:
         The warning to show before asking, or None.
     """
+    reasons: list[str] = []
     if environment == DeploymentEnvironment.PRODUCTION:
-        return "This runs in PRODUCTION. It writes to the production ledger and buckets."
+        reasons.append("This runs in PRODUCTION. It writes to the production ledger and buckets.")
     if limit is None:
-        return "No --limit: this does every pending document, which can be thousands and take hours."
-    return None
+        reasons.append("No --limit: this does every pending document, which can be thousands and take hours.")
+    return "\n".join(reasons) or None

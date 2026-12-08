@@ -335,3 +335,19 @@ def test_the_task_gets_the_options_but_never_remote_or_yes():
 )
 def test_remote_run_warning(environment, limit, warns):
     assert (remote_run_warning(environment, limit) is not None) is warns
+
+
+def test_remote_run_warning_in_production_without_a_limit_gives_both_reasons():
+    warning = remote_run_warning(PROD, None)
+
+    assert warning is not None
+    assert "PRODUCTION" in warning
+    assert "No --limit" in warning
+
+
+def test_remote_run_warning_in_production_with_a_limit_gives_only_the_environment():
+    warning = remote_run_warning(PROD, 10)
+
+    assert warning is not None
+    assert "PRODUCTION" in warning
+    assert "No --limit" not in warning
