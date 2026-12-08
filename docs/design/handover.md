@@ -216,8 +216,9 @@ State when this was written, with `dev` at #88 (the pipeline ledger, step 9). Ch
   `dia.sources.access`
   (`reader_client`: refreshing credentials narrowed by a session policy; checked in dev, section 6),
   `dia.extractors.content_type_for` (extension to MIME type, `None` if unsupported),
-  `dia.pipeline.text_stage` (`run_text_stage`, `TextRunSummary`, `label_metadata`) and the command in
-  `cli.py`. `dia.sources.sidecar.is_document_key` is now public and shared with the metadata dry run.
+  `dia.pipeline.text_stage` (`run_text_stage`, `TextRunSummary`) and the command in
+  `cli.py`. `dia.sources.sidecar.label_metadata` turns a label into the output's `metadata`.
+  `dia.sources.sidecar.is_document_key` is now public and shared with the metadata dry run.
   The outcomes of each document, the output shape and the options are as the plan below describes,
   with these details: a run is `list` then `pending` then read the labels of the pending PDF and Word
   files that have one, then `choose_documents`, then 4 threads extract and write, and the ledger is
@@ -225,7 +226,7 @@ State when this was written, with `dev` at #88 (the pipeline ledger, step 9). Ch
   or a failed write stops the run and records nothing for the document. The command exits 0 when the
   run finishes, even if some documents failed (they are listed, and `ledger list --failed` shows
   them); it exits 1 when the run stops. `--remote` confirms first (dev without `--limit`, and
-  always in prod; `--yes` skips) and starts the same command in a task without `--remote` and
+  always in prod, where the warning also says so when there is no `--limit`; `--yes` skips) and starts the same command in a task without `--remote` and
   `--yes`; the task knows it is remote from `running_in_ecs_task()`, and `--ignore-ledger` is
   refused in a task. The text stage is GATS only for now (`SOURCE_NAME`). The task image imports the
   new modules (`TASK_MODULES`, including `dia.extractors`, which proves `pdfplumber` and `python-docx`
