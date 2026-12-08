@@ -17,6 +17,7 @@ _CONTENT_TYPE_BY_EXTENSION = {
     ".pdf": PDF_CONTENT_TYPE,
     ".docx": DOCX_CONTENT_TYPE,
 }
+SUPPORTED_EXTENSIONS = frozenset(_CONTENT_TYPE_BY_EXTENSION)
 
 
 def content_type_for(key: str) -> str | None:
