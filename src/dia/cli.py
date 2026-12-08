@@ -1,5 +1,7 @@
 """CLI entry point for dia."""
 
+from __future__ import annotations
+
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -11,9 +13,12 @@ from dia import __version__
 from dia.pipeline_ledger import Stage
 
 if TYPE_CHECKING:
+    from gds_idea_cdk_constructs import DeploymentEnvironment
+
     from dia.naming import Names
     from dia.pipeline.text_stage import TextRunSummary
     from dia.pipeline_ledger import LedgerRecord
+    from dia.sources.models import ResolvedLocation
     from dia.sources.sidecar_plan import SidecarPlan
     from dia.writers import OutputWriter
 
@@ -328,7 +333,7 @@ def metadata(
     """
     if (overwrite or yes) and not write:
         raise typer.BadParameter("--overwrite and --yes only apply with --write.", param_hint="--write")
-    wanted = _split_departments(departments)
+    wanted: list[str] | None = _split_departments(departments)
 
     import boto3
     from botocore.config import Config
@@ -427,7 +432,7 @@ def metadata(
     _write_labels(s3, location.bucket, result, overwrite=overwrite, yes=yes)
 
 
-def _print_plan(result: "SidecarPlan") -> None:
+def _print_plan(result: SidecarPlan) -> None:
     """Print a `SidecarPlan` as counts. Only the submitters, dates and departments are named."""
     from dia.sources.sidecar_plan import Outcome
 
@@ -476,7 +481,7 @@ def _print_plan(result: "SidecarPlan") -> None:
     line("already correct, left alone", result.unchanged)
 
 
-def _write_labels(s3: Any, bucket: str, result: "SidecarPlan", *, overwrite: bool, yes: bool) -> None:
+def _write_labels(s3: Any, bucket: str, result: SidecarPlan, *, overwrite: bool, yes: bool) -> None:
     """Confirm, then write a plan's labels to the bucket, and report. Exits 1 if any label failed."""
     from datetime import UTC, datetime
 
@@ -517,7 +522,7 @@ def _write_labels(s3: Any, bucket: str, result: "SidecarPlan", *, overwrite: boo
         raise typer.Exit(code=1)
 
 
-def _write_report(result: "SidecarPlan", path: Path) -> None:
+def _write_report(result: SidecarPlan, path: Path) -> None:
     """Write one row per document in the run, and per listed file missing from the bucket, to a CSV file."""
     import csv
 
@@ -651,7 +656,7 @@ def text(
     """
     from dia.preflight import running_in_ecs_task
 
-    in_task = running_in_ecs_task()
+    in_task: bool = running_in_ecs_task()
     if remote and in_task:
         raise typer.BadParameter("--remote cannot be used inside a task.", param_hint="--remote")
     for flag, name in ((yes, "--yes"), (no_wait, "--no-wait")):
@@ -662,7 +667,7 @@ def text(
             "--ignore-ledger only applies to a local run: it would redo documents the real ledger has.",
             param_hint="--ignore-ledger",
         )
-    wanted = _split_departments(departments)  # checks the value; a task parses `--departments` itself
+    wanted: list[str] | None = _split_departments(departments)  # checks the value; a task parses `--departments` itself
 
     if remote:
         # The task gets `--departments` as typed, not the parsed list.
@@ -677,8 +682,8 @@ def _start_text_task(limit: int | None, departments: str | None, retry_failed: b
 
     from dia.cli_helpers import detect_environment, remote_run_warning
 
-    environment = detect_environment()
-    warning = remote_run_warning(environment, limit)
+    environment: DeploymentEnvironment = detect_environment()
+    warning: str | None = remote_run_warning(environment, limit)
     if warning and not yes:
         typer.echo(f"Warning: {warning}")
         typer.confirm("Start the task?", default=False, abort=True)
@@ -694,7 +699,7 @@ def _start_text_task(limit: int | None, departments: str | None, retry_failed: b
     _run_remote(command, wait=wait)
 
 
-def _text_outputs(names: "Names", in_task: bool, ignore_ledger: bool) -> tuple["OutputWriter", str, str]:
+def _text_outputs(names: Names, in_task: bool, ignore_ledger: bool) -> tuple[OutputWriter, str, str]:
     """Where a text run puts its results: the writer, the prefix recorded as each output's location, and a
     description of the ledger for the header.
 
@@ -737,9 +742,9 @@ def _run_text_here(
     from dia.sources.gats_sidecars import SOURCE_NAME
     from dia.sources.models import resolve
 
-    environment = detect_environment()
+    environment: DeploymentEnvironment = detect_environment()
     names = Names(environment)
-    location = resolve(SOURCES[SOURCE_NAME].location, environment)
+    location: ResolvedLocation = resolve(SOURCES[SOURCE_NAME].location, environment)
 
     role_arn = None
     if location.cross_account:
@@ -770,7 +775,7 @@ def _run_text_here(
         raise typer.Exit(code=1) from None
 
     try:
-        summary = run_text_stage(
+        summary: TextRunSummary = run_text_stage(
             source=SOURCE_NAME,
             location=location,
             s3_client=s3,
@@ -793,7 +798,7 @@ def _run_text_here(
     _print_text_summary(summary)
 
 
-def _print_text_summary(summary: "TextRunSummary") -> None:
+def _print_text_summary(summary: TextRunSummary) -> None:
     """Print what a text run did: the documents it found, what it left alone and why, and what it did."""
     from dia.sources.gats_sidecars import SOURCE_NAME
 
