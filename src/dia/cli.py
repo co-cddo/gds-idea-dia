@@ -611,7 +611,15 @@ def _run_remote(command: list[str], wait: bool) -> None:
 
 
 def _split_departments(departments: str | None) -> list[str] | None:
-    """The names in a comma-separated `--departments` value, or None if the option was not given."""
+    """The names in a comma-separated `--departments` value.
+
+    Departments are optional: None means the option was not given, so there is no filter. A value
+    that is given but holds no name (for example `","`) is an error, so it cannot silently mean
+    "no departments".
+
+    Raises:
+        typer.BadParameter: If the option was given but holds no department name.
+    """
     if departments is None:
         return None
     wanted = [name.strip() for name in departments.split(",") if name.strip()]
