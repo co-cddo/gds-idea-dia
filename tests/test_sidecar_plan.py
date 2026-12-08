@@ -4,8 +4,9 @@ import json
 
 import pytest
 
+from dia.extractors.factory import SUPPORTED_EXTENSIONS
 from dia.sources.sidecar import Sidecar, to_json
-from dia.sources.sidecar_plan import Outcome, plan
+from dia.sources.sidecar_plan import BASIC_LABEL_EXTENSIONS, Outcome, plan
 
 PREFIX = "files/"
 
@@ -21,6 +22,11 @@ def _row(spend_id, files, submitter="Home Office", date="2026-05-01"):
 
 def _plan(rows, bucket_keys=(), **kwargs):
     return plan(rows, bucket_keys, prefix=PREFIX, **kwargs)
+
+
+def test_the_types_that_get_a_basic_label_are_the_types_the_extractors_read():
+    """Two lists of supported types would drift: a new extractor must also get its documents a label."""
+    assert set(BASIC_LABEL_EXTENSIONS) == SUPPORTED_EXTENSIONS
 
 
 # --- counts that come from the export alone ---
