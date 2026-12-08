@@ -220,6 +220,23 @@ def from_json(text: str) -> Sidecar:
         raise SidecarError(f"sidecar has invalid metadata: {error}") from error
 
 
+def label_metadata(sidecar: Sidecar) -> dict[str, Any]:
+    """The sidecar's fields as the `metadata` of a text output: plain JSON values, unset fields left out.
+
+    The date is ISO (`2026-11-24`), which reads better to an LLM than the sidecar's `20261124`.
+
+    Args:
+        sidecar: The metadata of a document.
+
+    Returns:
+        The fields that are set, ready to write as JSON.
+    """
+    metadata = sidecar.model_dump(mode="json", exclude_none=True)
+    if sidecar.date is not None:
+        metadata["date"] = sidecar.date.isoformat()
+    return metadata
+
+
 def check(sidecar: Sidecar, source: SourceDefinition) -> None:
     """Check that a sidecar fits the source its document belongs to.
 

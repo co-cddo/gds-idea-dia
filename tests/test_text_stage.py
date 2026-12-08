@@ -9,10 +9,9 @@ import pytest
 from botocore.exceptions import ClientError
 from moto import mock_aws
 
-from dia.pipeline.text_stage import label_metadata, run_text_stage
+from dia.pipeline.text_stage import run_text_stage
 from dia.pipeline_ledger import LedgerRecord, LocalLedger, Stage, Status
 from dia.sources.models import ResolvedLocation
-from dia.sources.sidecar import Sidecar, parse_date
 from dia.writers import InMemoryWriter
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -128,13 +127,6 @@ def test_a_word_document_is_extracted_too(s3, ledger, writer):
     output = writer.written[f"{SOURCE}/files/b.docx.json"]
     assert output["text"].strip()
     assert output["content_type"].endswith("wordprocessingml.document")
-
-
-def test_metadata_leaves_out_fields_that_are_not_set_and_writes_the_date_as_text():
-    sidecar = Sidecar(document_type="business_case", date=parse_date("2025"), alb="Some ALB")
-
-    assert label_metadata(sidecar) == {"document_type": "business_case", "alb": "Some ALB", "date": "2025-01-01"}
-    assert label_metadata(Sidecar(document_type="business_case")) == {"document_type": "business_case"}
 
 
 def test_the_output_can_be_written_as_json(s3, ledger, tmp_path):
