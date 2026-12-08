@@ -28,7 +28,6 @@ from collections.abc import Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
-from functools import partial
 from typing import Any
 
 from botocore.exceptions import ClientError
@@ -221,18 +220,18 @@ def run_text_stage(
     chosen: Mapping[str, Sidecar] = choose_documents(sidecars, limit, departments)
     summary.attempted = len(chosen)
 
-    extract = partial(
-        _extract_and_write,
-        source=source,
-        location=location,
-        s3_client=s3_client,
-        writer=writer,
-        output_root=output_root,
-        code_version=code_version,
-    )
-
     def do(key: str) -> LedgerRecord | None:
-        return extract(key, listing.versions[key], chosen[key])
+        return _extract_and_write(
+            key,
+            listing.versions[key],
+            chosen[key],
+            source=source,
+            location=location,
+            s3_client=s3_client,
+            writer=writer,
+            output_root=output_root,
+            code_version=code_version,
+        )
 
     keys = list(chosen)
     with ThreadPoolExecutor(workers) as pool:
