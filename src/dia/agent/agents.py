@@ -10,6 +10,7 @@ from strands.models import BedrockModel
 from strands.tools.mcp.mcp_client import MCPClient
 
 from dia.agent.config import settings
+from dia.agent.gateway import gateway_transport
 from dia.agent.mcp.server import server_url
 from dia.agent.prompts.templates import (
     get_default_system_prompt,
@@ -94,11 +95,17 @@ def _make_mcp_client(url: str | None = None) -> MCPClient:
     return MCPClient(_transport)
 
 
+def _make_gateway_mcp_client() -> MCPClient:
+    """Build an MCPClient for the AgentCore gateway (its URL is read from SSM when it starts)."""
+    return MCPClient(gateway_transport)
+
+
 def make_agent(
     system_prompt: str,
     *,
     model: BedrockModel | None = None,
     mcp_client: MCPClient | None = None,
+    gateway_client: MCPClient | None = None,
     callback_handler: Any | None = None,
     server_url_override: str | None = None,
 ) -> Agent:
@@ -107,13 +114,17 @@ def make_agent(
     Args:
         system_prompt: The full system prompt string for the agent.
         model: Optional BedrockModel; defaults to make_model() if not provided.
-        mcp_client: Optional MCPClient; defaults to one bound to the running server.
+        mcp_client: Optional MCPClient; defaults to one bound to the running local server.
+        gateway_client: Optional MCPClient for the AgentCore gateway; defaults to one bound to the
+            deployed gateway. The agent gets the tools of both clients.
         callback_handler: Optional Strands callback handler; defaults to PrintingCallbackHandler.
         server_url_override: Optional URL to use instead of the running server's URL
             (only consulted if mcp_client is not provided).
     """
     if mcp_client is None:
         mcp_client = _make_mcp_client(server_url_override)
+    if gateway_client is None:
+        gateway_client = _make_gateway_mcp_client()
     if model is None:
         model = make_model()
     if callback_handler is None:
@@ -122,7 +133,7 @@ def make_agent(
     return Agent(
         model=model,
         plugins=[skills],
-        tools=[mcp_client],
+        tools=[mcp_client, gateway_client],
         system_prompt=system_prompt,
         callback_handler=callback_handler,
     )
