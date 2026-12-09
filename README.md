@@ -13,7 +13,6 @@ uv run dia --version
 
 ## Usage
 
-- [`dia extract-text`](docs/extract-text.md) — Stage 1: extract text from documents in a source
 - `dia pipeline preflight` — check that this process can do what the pipeline needs (see below)
 - `dia pipeline metadata` — label the GATS documents from the exports: a dry run, or with `--write` the real thing (see below)
 - `dia pipeline text` — Stage 1 of the graph: extract the text of the GATS documents, with each one's label (see below)
@@ -143,8 +142,7 @@ uv run dia pipeline ledger list --source gats_business_cases --stage text --fail
 
 Stages open their ledger with `dia.pipeline_ledger.open_ledger`. A `--remote` run uses the real
 table. A local run works on a copy in `./output/ledger/`, so it never changes the real one, or
-on an empty one with `--ignore-ledger`. (The older `dia ledger` commands belong to
-`extract-text` and go with it.)
+on an empty one with `--ignore-ledger`.
 
 ### Running in the cloud
 
