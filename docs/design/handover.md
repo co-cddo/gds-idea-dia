@@ -23,6 +23,9 @@ State when this was written, with `dev` at #88 (the pipeline ledger, step 9). Ch
   ECS cluster, follows its logs, and exits with the task's exit code. `dia pipeline
   tasks` (with `--mine`), `tasks logs <id> [--follow]` and `tasks stop <id>` work
   against real ECS. All six preflight checks pass in a task, including Neptune.
+  - `--remote` runs the *deployed* image, not your working tree. A new command only works with
+    `--remote` after it is merged to `dev` and CI has deployed it. Seen when
+    `dia pipeline text --remote` ran before it was merged: the task stopped with "No such command".
 - **The task stack, image and runtime config.** The Fargate task definition, its
   roles, the log group, the task image (`task/Dockerfile`, `pipeline` extra only) and
   the SSM runtime config parameter are deployed. CI builds the image and deploys on
@@ -207,15 +210,18 @@ State when this was written, with `dev` at #88 (the pipeline ledger, step 9). Ch
   `dia pipeline <stage>` command that runs locally and with `--remote`. What
   "latest" means is not decided (see section 2).
 
-- **The text stage (`dia pipeline text`, step 10, PR 1 of 2).** Built and tested with fake S3, a local
-  ledger and the real task image's import check, and **run locally against the real dev bucket and
-  ledger** (see "The first real run" in the step 10 plan). Not yet run as a task: `--remote` uses the
-  deployed image, so it needs PR 1 merged and deployed first. The new code is `dia.sources.document_listing` (one listing gives versions, which
-  documents have a label, and a count of the files no extractor reads), `dia.sources.access`
+- **The text stage (`dia pipeline text`, step 10: the new code is #91, #92, #89 and the extractor fix #90;
+  the deletions are a later PR).** Built and tested with fake S3, a local ledger and the real task
+  image's import check, and **run locally against the real dev bucket and ledger** (see "The first
+  real run" in the step 10 plan). Not yet run as a task: `--remote` uses the deployed image, so it
+  needs these merged and deployed first. The new code is `dia.sources.document_listing` (one listing
+  gives versions, which documents have a label, and a count of the files no extractor reads),
+  `dia.sources.access`
   (`reader_client`: refreshing credentials narrowed by a session policy; checked in dev, section 6),
   `dia.extractors.content_type_for` (extension to MIME type, `None` if unsupported),
-  `dia.pipeline.text_stage` (`run_text_stage`, `TextRunSummary`, `label_metadata`) and the command in
-  `cli.py`. `dia.sources.sidecar.is_document_key` is now public and shared with the metadata dry run.
+  `dia.pipeline.text_stage` (`run_text_stage`, `TextRunSummary`) and the command in
+  `cli.py`. `dia.sources.sidecar.label_metadata` turns a label into the output's `metadata`.
+  `dia.sources.sidecar.is_document_key` is now public and shared with the metadata dry run.
   The outcomes of each document, the output shape and the options are as the plan below describes,
   with these details: a run is `list` then `pending` then read the labels of the pending PDF and Word
   files that have one, then `choose_documents`, then 4 threads extract and write, and the ledger is
@@ -223,13 +229,13 @@ State when this was written, with `dev` at #88 (the pipeline ledger, step 9). Ch
   or a failed write stops the run and records nothing for the document. The command exits 0 when the
   run finishes, even if some documents failed (they are listed, and `ledger list --failed` shows
   them); it exits 1 when the run stops. `--remote` confirms first (dev without `--limit`, and
-  always in prod; `--yes` skips) and starts the same command in a task without `--remote` and
+  always in prod, where the warning also says so when there is no `--limit`; `--yes` skips) and starts the same command in a task without `--remote` and
   `--yes`; the task knows it is remote from `running_in_ecs_task()`, and `--ignore-ledger` is
   refused in a task. The text stage is GATS only for now (`SOURCE_NAME`). The task image imports the
   new modules (`TASK_MODULES`, including `dia.extractors`, which proves `pdfplumber` and `python-docx`
-  are in the image). **Not done yet:** PR 2, the deletions listed in the plan, and a real run.
+  are in the image). **Not done yet:** the deletions listed in the plan (a later PR), and a real run as a task.
 
-- **Extractors: text and tables once, in reading order (PR 3, on top of PR 1).** The PDF extractor
+- **Extractors: text and tables once, in reading order (#90).** The PDF extractor
   wrote each table as markdown and then the page text, which already holds the table's text, so every
   table appeared twice. A pasted screenshot's window frame was also read as a table. Word wrote all
   paragraphs, then all tables, and repeated a merged cell once per column it spans. Now:
@@ -270,8 +276,8 @@ Follow section 7 of the spec. In short, the order is:
 3. **The minimal ledger.** Built (`dia.pipeline_ledger`), with `open_ledger` and the `dia pipeline ledger`
    commands. The legacy import has been run in dev.
 4. **S3 reader and the text stage** (`dia pipeline text`), which delete `known.py`, `DataSource`,
-   `extract-text` and the old metadata package. **PR 1 (the new code) is built; next are a real run
-   in dev (`--limit 3` locally, then `--remote --limit 10`) and PR 2, the deletions. The plan is below.**
+   `extract-text` and the old metadata package. **The new code is built (#91, #92, #89, #90); next
+   are a real run in dev (`--limit 3` locally, then `--remote --limit 10`) and the deletions PR. The plan is below.**
 5. **Chunk, propositions, topics, validate, embed, load**, then check the result with
    the agent.
 
@@ -279,8 +285,8 @@ Then harden the ledger and CLI, and scale up to all of GATS and the other source
 
 ### Plan for step 10: the S3 reader and the text stage
 
-Reviewed against the code and settled in a design session. PR 1 (the new code) is built, as
-described in section 1; PR 2 (the deletions) is not. Before starting: run `gh pr list` and
+Reviewed against the code and settled in a design session. The new code is built (#91, #92, #89, #90), as
+described in section 1; the deletions PR is not. Before starting: run `gh pr list` and
 `git log origin/dev`.
 
 The legacy ledger import (section 1) has been run in dev: 5,888 documents are already done for the
@@ -303,7 +309,7 @@ ledger took about 40 seconds. Forty documents took about 15 seconds more, about 
   the `--remote --limit 10` run. This is the open question from section 2 on what "latest" means.
 - The extracted text of that case began with a table that held an email client's toolbar text
   (`--- Page 1 Tables --- | Outlook Search | ...`), and the extractors wrote every table's text
-  twice. Both are fixed in the extractors PR that follows this one (see section 1). Outputs made
+  twice. Both are fixed by #90 (see section 1). Outputs made
   before that fix are not redone by the ledger (it does not record the code version as a reason to
   redo), so merge the fix **before** the first `--remote` run.
 

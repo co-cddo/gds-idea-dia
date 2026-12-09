@@ -38,7 +38,7 @@ from dia.pipeline_ledger import LedgerRecord, PipelineLedger, Stage, pending
 from dia.sources.document_listing import list_prefix
 from dia.sources.gats_sidecars import choose_documents, read_labels, unmatched_departments
 from dia.sources.models import ResolvedLocation
-from dia.sources.sidecar import Sidecar, SidecarError, from_json, sidecar_key
+from dia.sources.sidecar import Sidecar, SidecarError, from_json, label_metadata, sidecar_key
 from dia.writers import OutputWriter
 
 logger = logging.getLogger(__name__)
@@ -46,46 +46,6 @@ logger = logging.getLogger(__name__)
 BATCH_SIZE = 100
 WORKERS = 4
 _MISSING_KEY_CODES = {"NoSuchKey", "404"}
-
-
-@dataclass
-class TextRunSummary:
-    """What a run did.
-
-    Attributes:
-        listed: Readable documents (PDF and Word) in the bucket.
-        unsupported: Files no extractor reads, by extension. They are counted and not recorded.
-        already_done: Listed documents the ledger had at their current version.
-        no_label: Pending documents with no label. Not recorded.
-        bad_label: Pending documents whose label did not parse, with the error. Not recorded.
-        unmatched_departments: Requested departments that no pending, labelled document belongs to.
-        attempted: Documents chosen to do.
-        done: Documents extracted, written and recorded.
-        failed: Documents recorded as failed, with the reason.
-        missing: Chosen documents that were deleted since the listing. Not recorded.
-    """
-
-    listed: int = 0
-    unsupported: Counter[str] = field(default_factory=Counter)
-    already_done: int = 0
-    no_label: int = 0
-    bad_label: list[tuple[str, str]] = field(default_factory=list)
-    unmatched_departments: list[str] = field(default_factory=list)
-    attempted: int = 0
-    done: int = 0
-    failed: list[tuple[str, str]] = field(default_factory=list)
-    missing: int = 0
-
-
-def label_metadata(sidecar: Sidecar) -> dict[str, Any]:
-    """The label's fields as the output's `metadata`: plain JSON values, fields that are not set left out.
-
-    The date is ISO (`2026-11-24`), which reads better to an LLM than the label's `20261124`.
-    """
-    metadata = sidecar.model_dump(mode="json", exclude_none=True)
-    if sidecar.date is not None:
-        metadata["date"] = sidecar.date.isoformat()
-    return metadata
 
 
 def _read_sidecars(s3_client: Any, bucket: str, keys: Iterable[str], summary: TextRunSummary) -> dict[str, Sidecar]:
@@ -102,10 +62,6 @@ def _read_sidecars(s3_client: Any, bucket: str, keys: Iterable[str], summary: Te
     return sidecars
 
 
-class _MissingError(Exception):
-    """A document was deleted after it was listed."""
-
-
 def _extract_and_write(
     key: str,
     version: str,
@@ -117,12 +73,14 @@ def _extract_and_write(
     writer: OutputWriter,
     output_root: str,
     code_version: str,
-) -> LedgerRecord:
+) -> LedgerRecord | None:
     """Do one document: download, extract, write its output, and return its ledger record.
+
+    Returns:
+        The record, or None if the document was deleted after it was listed (nothing is recorded).
 
     Raises:
         ValueError: If no extractor reads this type of file.
-        _MissingError: If the document no longer exists.
         botocore.exceptions.ClientError: If S3 cannot be read.
         Exception: Whatever the writer raises. The document is then not recorded.
     """
@@ -134,7 +92,8 @@ def _extract_and_write(
         content = s3_client.get_object(Bucket=location.bucket, Key=key)["Body"].read()
     except ClientError as error:
         if error.response.get("Error", {}).get("Code") in _MISSING_KEY_CODES:
-            raise _MissingError(key) from error
+            logger.warning("%s was deleted after it was listed", key)
+            return None
         raise
 
     try:
@@ -166,6 +125,35 @@ def _extract_and_write(
     return LedgerRecord.done(
         source, Stage.TEXT, key, version, code_version=code_version, output_location=f"{output_root}/{output_key}"
     )
+
+
+@dataclass
+class TextRunSummary:
+    """What a run did.
+
+    Attributes:
+        listed: Readable documents (PDF and Word) in the bucket.
+        unsupported: Files no extractor reads, by extension. They are counted and not recorded.
+        already_done: Listed documents the ledger had at their current version.
+        no_label: Pending documents with no label. Not recorded.
+        bad_label: Pending documents whose label did not parse, with the error. Not recorded.
+        unmatched_departments: Requested departments that no pending, labelled document belongs to.
+        attempted: Documents chosen to do.
+        done: Documents extracted, written and recorded.
+        failed: Documents recorded as failed, with the reason.
+        missing: Chosen documents that were deleted since the listing. Not recorded.
+    """
+
+    listed: int = 0
+    unsupported: Counter[str] = field(default_factory=Counter)
+    already_done: int = 0
+    no_label: int = 0
+    bad_label: list[tuple[str, str]] = field(default_factory=list)
+    unmatched_departments: list[str] = field(default_factory=list)
+    attempted: int = 0
+    done: int = 0
+    failed: list[tuple[str, str]] = field(default_factory=list)
+    missing: int = 0
 
 
 def run_text_stage(
@@ -209,6 +197,9 @@ def run_text_stage(
             the error stay recorded.
         ValueError: If `limit` is less than 1.
     """
+    if limit is not None and limit < 1:
+        raise ValueError("limit must be at least 1")
+
     summary = TextRunSummary()
     listing = list_prefix(s3_client, location.bucket, location.prefix)
     summary.listed = len(listing.versions)
@@ -230,28 +221,28 @@ def run_text_stage(
     summary.attempted = len(chosen)
 
     def do(key: str) -> LedgerRecord | None:
-        try:
-            return _extract_and_write(
-                key,
-                listing.versions[key],
-                chosen[key],
-                source=source,
-                location=location,
-                s3_client=s3_client,
-                writer=writer,
-                output_root=output_root,
-                code_version=code_version,
-            )
-        except _MissingError:
-            logger.warning("%s was deleted after it was listed", key)
-            return None
+        return _extract_and_write(
+            key,
+            listing.versions[key],
+            chosen[key],
+            source=source,
+            location=location,
+            s3_client=s3_client,
+            writer=writer,
+            output_root=output_root,
+            code_version=code_version,
+        )
 
     keys = list(chosen)
     with ThreadPoolExecutor(workers) as pool:
         for start in range(0, len(keys), batch_size):
-            results = [record for record in pool.map(do, keys[start : start + batch_size]) if record is not None]
-            summary.missing += len(keys[start : start + batch_size]) - len(results)
-            ledger.record(results)
-            summary.done += sum(1 for record in results if record.reason is None)
-            summary.failed += [(record.document_key, record.reason) for record in results if record.reason]
+            results = list(pool.map(do, keys[start : start + batch_size]))
+            ledger.record([record for record in results if record is not None])
+            for record in results:
+                if record is None:
+                    summary.missing += 1
+                elif record.reason is not None:
+                    summary.failed.append((record.document_key, record.reason))
+                else:
+                    summary.done += 1
     return summary
