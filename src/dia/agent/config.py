@@ -62,6 +62,9 @@ class Settings(BaseSettings):
     # When set, replaces the endpoint from Secrets Manager, e.g. to point at a temporary cluster.
     neptune_endpoint_override: str | None = Field(default=None, validation_alias="NEPTUNE_ENDPOINT")
 
+    # -- AgentCore Gateway (its URL is read from SSM) --
+    gateway_name: str = Field(default="gds-idea-mcp")
+
     # -- MCP server defaults --
     mcp_port: int = Field(default=8000)
 
