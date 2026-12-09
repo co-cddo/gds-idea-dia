@@ -1,5 +1,7 @@
 """CLI entry point for dia."""
 
+from __future__ import annotations
+
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -11,8 +13,14 @@ from dia import __version__
 from dia.pipeline_ledger import Stage
 
 if TYPE_CHECKING:
+    from gds_idea_cdk_constructs import DeploymentEnvironment
+
+    from dia.naming import Names
+    from dia.pipeline.text_stage import TextRunSummary
     from dia.pipeline_ledger import LedgerRecord
+    from dia.sources.models import ResolvedLocation
     from dia.sources.sidecar_plan import SidecarPlan
+    from dia.writers import OutputWriter
 
 app = typer.Typer(
     name="dia",
@@ -325,11 +333,7 @@ def metadata(
     """
     if (overwrite or yes) and not write:
         raise typer.BadParameter("--overwrite and --yes only apply with --write.", param_hint="--write")
-    wanted = None
-    if departments is not None:
-        wanted = [name.strip() for name in departments.split(",") if name.strip()]
-        if not wanted:
-            raise typer.BadParameter("give at least one department name.", param_hint="--departments")
+    wanted: list[str] | None = _split_departments(departments)
 
     import boto3
     from botocore.config import Config
@@ -428,7 +432,7 @@ def metadata(
     _write_labels(s3, location.bucket, result, overwrite=overwrite, yes=yes)
 
 
-def _print_plan(result: "SidecarPlan") -> None:
+def _print_plan(result: SidecarPlan) -> None:
     """Print a `SidecarPlan` as counts. Only the submitters, dates and departments are named."""
     from dia.sources.sidecar_plan import Outcome
 
@@ -477,7 +481,7 @@ def _print_plan(result: "SidecarPlan") -> None:
     line("already correct, left alone", result.unchanged)
 
 
-def _write_labels(s3: Any, bucket: str, result: "SidecarPlan", *, overwrite: bool, yes: bool) -> None:
+def _write_labels(s3: Any, bucket: str, result: SidecarPlan, *, overwrite: bool, yes: bool) -> None:
     """Confirm, then write a plan's labels to the bucket, and report. Exits 1 if any label failed."""
     from datetime import UTC, datetime
 
@@ -518,7 +522,7 @@ def _write_labels(s3: Any, bucket: str, result: "SidecarPlan", *, overwrite: boo
         raise typer.Exit(code=1)
 
 
-def _write_report(result: "SidecarPlan", path: Path) -> None:
+def _write_report(result: SidecarPlan, path: Path) -> None:
     """Write one row per document in the run, and per listed file missing from the bucket, to a CSV file."""
     import csv
 
@@ -604,6 +608,256 @@ def _run_remote(command: list[str], wait: bool) -> None:
 
     if exit_code:
         raise typer.Exit(code=exit_code)
+
+
+def _split_departments(departments: str | None) -> list[str] | None:
+    """The names in a comma-separated `--departments` value.
+
+    Departments are optional: None means the option was not given, so there is no filter. A value
+    that is given but holds no name (for example `","`) is an error, so it cannot silently mean
+    "no departments".
+
+    Raises:
+        typer.BadParameter: If the option was given but holds no department name.
+    """
+    if departments is None:
+        return None
+    wanted = [name.strip() for name in departments.split(",") if name.strip()]
+    if not wanted:
+        raise typer.BadParameter("give at least one department name.", param_hint="--departments")
+    return wanted
+
+
+@pipeline_app.command("text")
+def text(
+    limit: Annotated[
+        int | None,
+        typer.Option("--limit", min=1, help="Do at most N documents: the newest by label date, among those to do."),
+    ] = None,
+    departments: Annotated[
+        str | None,
+        typer.Option("--departments", help='Only these departments, comma-separated, ALBs included: "A,B".'),
+    ] = None,
+    ignore_ledger: Annotated[
+        bool,
+        typer.Option(
+            "--ignore-ledger",
+            help="Start a local run from an empty ledger, so every document is to do. Not with --remote.",
+        ),
+    ] = False,
+    retry_failed: Annotated[
+        bool, typer.Option("--retry-failed", help="Do documents that failed at their current version again.")
+    ] = False,
+    remote: Annotated[
+        bool, typer.Option("--remote", help="Run as a task in the cloud, writing to the real ledger and bucket.")
+    ] = False,
+    skip_confirmation_prompt: Annotated[
+        bool, typer.Option("--yes", "-y", help="With --remote, skip the confirmation prompt.")
+    ] = False,
+    no_wait: Annotated[
+        bool, typer.Option("--no-wait", help="With --remote, start the task and return without following it.")
+    ] = False,
+) -> None:
+    """Extract the text of the GATS documents, with each document's label, as the first graph stage.
+
+    A local run reads the real bucket with your credentials and writes only to ./output/. With
+    --remote it starts a task that uses the real ledger and the text-extracted bucket, after a
+    confirmation (always in production, and in dev unless there is a --limit).
+    """
+    from dia.preflight import running_in_ecs_task
+
+    in_task: bool = running_in_ecs_task()
+    if remote and in_task:
+        raise typer.BadParameter("--remote cannot be used inside a task.", param_hint="--remote")
+    for flag, name in ((skip_confirmation_prompt, "--yes"), (no_wait, "--no-wait")):
+        if flag and not remote:
+            raise typer.BadParameter(f"{name} only applies with --remote.", param_hint=name)
+    if ignore_ledger and (remote or in_task):
+        raise typer.BadParameter(
+            "--ignore-ledger only applies to a local run: it would redo documents the real ledger has.",
+            param_hint="--ignore-ledger",
+        )
+    wanted: list[str] | None = _split_departments(departments)  # checks the value; a task parses `--departments` itself
+
+    if remote:
+        # The task gets `--departments` as typed, not the parsed list.
+        _start_text_task(
+            limit, departments, retry_failed, skip_confirmation_prompt=skip_confirmation_prompt, wait=not no_wait
+        )
+        return
+    _run_text_here(limit, wanted, ignore_ledger, retry_failed, in_task)
+
+
+def _start_text_task(
+    limit: int | None, departments: str | None, retry_failed: bool, *, skip_confirmation_prompt: bool, wait: bool
+) -> None:
+    """Confirm if the rules say so, then start `dia pipeline text` as a task."""
+    from gds_idea_cdk_constructs import DeploymentEnvironment
+
+    from dia.cli_helpers import detect_environment, remote_run_warning
+
+    environment: DeploymentEnvironment = detect_environment()
+    warning: str | None = remote_run_warning(environment, limit)
+    if warning and not skip_confirmation_prompt:
+        typer.echo(f"Warning: {warning}")
+        typer.confirm("Start the task?", default=False, abort=True)
+
+    command = ["pipeline", "text"]
+    if limit is not None:
+        command += ["--limit", str(limit)]
+    if departments is not None:
+        command += ["--departments", departments]
+    if retry_failed:
+        command.append("--retry-failed")
+    typer.echo(f"Running in {'production' if environment == DeploymentEnvironment.PRODUCTION else 'dev'}.")
+    _run_remote(command, wait=wait)
+
+
+def _text_outputs(name_of: Names, in_task: bool, ignore_ledger: bool) -> tuple[OutputWriter, str, str]:
+    """Where a text run puts its results: the writer, the prefix recorded as each output's location, and a
+    description of the ledger for the header.
+
+    In a task that is the text-extracted bucket and the real ledger table. On a laptop it is `./output/` and a
+    copy of the ledger, so a local run never changes anything real.
+    """
+    import boto3
+
+    from dia.naming import REGION, Bucket
+    from dia.writers import LocalOutputWriter, S3OutputWriter
+
+    if in_task:
+        bucket = name_of(Bucket.TEXT_EXTRACTED)
+        writer = S3OutputWriter(bucket, boto3.client("s3", region_name=REGION))
+        return writer, f"s3://{bucket}", f"{name_of('pipeline-ledger')} (the real table)"
+    output_root = "output/text-extracted"
+    return (
+        LocalOutputWriter(output_root),
+        output_root,
+        "a copy in ./output/ledger/" + (" (empty)" if ignore_ledger else ""),
+    )
+
+
+def _run_text_here(
+    limit: int | None, departments: list[str] | None, ignore_ledger: bool, retry_failed: bool, in_task: bool
+) -> None:
+    """Run the text stage in this process. In a task it uses the real ledger and bucket, otherwise local files."""
+    import boto3
+    from botocore.config import Config
+    from botocore.exceptions import BotoCoreError, ClientError
+
+    from dia import __version__
+    from dia.cli_helpers import detect_environment
+    from dia.naming import REGION, Names
+    from dia.pipeline.text_stage import BATCH_SIZE, WORKERS, run_text_stage
+    from dia.pipeline_ledger import open_ledger
+    from dia.runtime_config import RuntimeConfig
+    from dia.sources.access import reader_client
+    from dia.sources.definitions import SOURCES
+    from dia.sources.gats_sidecars import SOURCE_NAME
+    from dia.sources.models import resolve
+
+    environment: DeploymentEnvironment = detect_environment()
+    name_of = Names(environment)
+    location: ResolvedLocation = resolve(SOURCES[SOURCE_NAME].location, environment)
+
+    role_arn = None
+    if location.cross_account:
+        with _exit_on_remote_error():
+            role_arn = RuntimeConfig.load(name_of).cross_account_role_arn
+        if role_arn is None:
+            typer.echo("Error: the documents are read through the cross-account role, but the runtime config has none.")
+            raise typer.Exit(code=1)
+
+    writer, output_root, ledger_where = _text_outputs(name_of, in_task, ignore_ledger)
+
+    via = " (through the cross-account role)" if location.cross_account else ""
+    typer.echo(f"Documents: s3://{location.bucket}/{location.prefix}{via}")
+    typer.echo(f"Ledger:    {ledger_where}")
+    typer.echo(f"Output:    {output_root}/{SOURCE_NAME}/")
+
+    try:
+        s3 = reader_client(
+            location,
+            role_arn,
+            boto3.client("sts", region_name=REGION),
+            session_name="dia-text",
+            config=Config(max_pool_connections=max(16, WORKERS * 2)),
+        )
+        ledger = open_ledger(SOURCE_NAME, Stage.TEXT, names=name_of, remote=in_task, ignore_ledger=ignore_ledger)
+    except (ClientError, BotoCoreError) as e:
+        typer.echo(f"Error: could not start the run: {e}")
+        raise typer.Exit(code=1) from None
+
+    try:
+        summary: TextRunSummary = run_text_stage(
+            source=SOURCE_NAME,
+            location=location,
+            s3_client=s3,
+            ledger=ledger,
+            writer=writer,
+            output_root=output_root,
+            code_version=__version__,
+            limit=limit,
+            departments=departments,
+            retry_failed=retry_failed,
+            batch_size=BATCH_SIZE,
+            workers=WORKERS,
+        )
+    except (ClientError, BotoCoreError, OSError) as e:
+        typer.echo(f"Error: {e}")
+        typer.echo("The run stopped. Documents recorded before the error stay recorded.")
+        raise typer.Exit(code=1) from None
+
+    typer.echo("")
+    _print_text_summary(summary)
+
+
+def _format_summary_line(label: str, value: object) -> str:
+    """One indented `label: value` row of the text run summary, with the values lined up."""
+    return f"  {label + ':':<34}{value}"
+
+
+def _print_text_summary(summary: TextRunSummary) -> None:
+    """Print what a text run did: the documents it found, what it left alone and why, and what it did."""
+    from dia.sources.gats_sidecars import SOURCE_NAME
+
+    unsupported = sum(summary.unsupported.values())
+    by_type = ", ".join(f"{ext} {count}" for ext, count in summary.unsupported.most_common(5))
+
+    documents = [
+        ("PDF and Word files", summary.listed),
+        ("already done", summary.already_done),
+        ("no label (left for later)", summary.no_label),
+        ("label does not parse", len(summary.bad_label)),
+        ("files no extractor reads", f"{unsupported}" + (f" ({by_type})" if by_type else "")),
+    ]
+    this_run = [
+        ("chosen", summary.attempted),
+        ("done", summary.done),
+        ("failed", len(summary.failed)),
+        ("deleted since listing", summary.missing),
+    ]
+
+    typer.echo("Documents")
+    for label, value in documents:
+        typer.echo(_format_summary_line(label, value))
+    typer.echo("\nThis run")
+    for label, value in this_run:
+        typer.echo(_format_summary_line(label, value))
+
+    for name in summary.unmatched_departments:
+        typer.echo(f"\nWarning: no document to do belongs to the department {name!r}.")
+    if summary.bad_label:
+        typer.echo("\nLabels that do not parse (fix the label and run again):")
+        for key, reason in summary.bad_label[:10]:
+            typer.echo(f"  {key}: {reason.splitlines()[0]}")
+    if summary.failed:
+        typer.echo("\nFailed (skipped until the document changes or --retry-failed):")
+        for key, reason in summary.failed[:10]:
+            typer.echo(f"  {key}: {reason}")
+        if len(summary.failed) > 10:
+            hint = f"dia pipeline ledger list --source {SOURCE_NAME} --stage text --failed"
+            typer.echo(f"  ... and {len(summary.failed) - 10} more: {hint}")
 
 
 @tasks_app.callback(invoke_without_command=True)

@@ -18,7 +18,7 @@ NO_EXTENSION = "(none)"
 
 
 @dataclass(frozen=True)
-class DocumentListing:
+class PrefixListing:
     """What a bucket prefix holds.
 
     Attributes:
@@ -34,7 +34,7 @@ class DocumentListing:
     unsupported: Counter[str] = field(default_factory=Counter)
 
 
-def list_documents(s3_client: Any, bucket: str, prefix: str) -> DocumentListing:
+def list_prefix(s3_client: Any, bucket: str, prefix: str) -> PrefixListing:
     """List the documents under `prefix`, following S3's pages of at most 1000 keys.
 
     Args:
@@ -68,4 +68,4 @@ def list_documents(s3_client: Any, bucket: str, prefix: str) -> DocumentListing:
                 versions[key] = document_version(item["LastModified"])
 
     labelled = frozenset(key for key in versions if sidecar_key(key) in label_keys)
-    return DocumentListing(versions=versions, labelled=labelled, unsupported=unsupported)
+    return PrefixListing(versions=versions, labelled=labelled, unsupported=unsupported)

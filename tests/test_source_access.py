@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from dia.sources.access import narrowed_session, read_only_policy, reader_client
+from dia.sources.access import build_read_only_policy, narrowed_session, reader_client
 from dia.sources.models import ResolvedLocation
 
 ROLE = "arn:aws:iam::111111111111:role/read-role"
@@ -42,7 +42,7 @@ def _frozen(session):
 
 
 def test_the_policy_allows_only_get_object_and_list_bucket_on_the_prefix():
-    policy = read_only_policy(BUCKET, "files/")
+    policy = build_read_only_policy(BUCKET, "files/")
 
     get_object, list_bucket = policy["Statement"]
     assert (get_object["Action"], get_object["Resource"]) == ("s3:GetObject", f"arn:aws:s3:::{BUCKET}/files/*")
@@ -52,7 +52,7 @@ def test_the_policy_allows_only_get_object_and_list_bucket_on_the_prefix():
 
 
 def test_a_bucket_read_whole_has_no_prefix_in_its_policy():
-    get_object, list_bucket = read_only_policy(BUCKET, "")["Statement"]
+    get_object, list_bucket = build_read_only_policy(BUCKET, "")["Statement"]
 
     assert get_object["Resource"] == f"arn:aws:s3:::{BUCKET}/*"
     assert list_bucket["Condition"] == {"StringLike": {"s3:prefix": "*"}}
@@ -61,7 +61,7 @@ def test_a_bucket_read_whole_has_no_prefix_in_its_policy():
 def test_the_policy_fits_in_the_2048_characters_aws_allows_for_a_session_policy():
     longest_bucket = "b" * 63
 
-    assert len(json.dumps(read_only_policy(longest_bucket, "p" * 200 + "/"))) < 2048
+    assert len(json.dumps(build_read_only_policy(longest_bucket, "p" * 200 + "/"))) < 2048
 
 
 # --- the session ---
@@ -75,7 +75,7 @@ def test_the_role_is_assumed_with_the_session_policy_and_a_session_name():
     (call,) = sts.calls
     assert call["RoleArn"] == ROLE
     assert call["RoleSessionName"] == "dia-text"
-    assert json.loads(call["Policy"]) == read_only_policy(BUCKET, "files/")
+    assert json.loads(call["Policy"]) == build_read_only_policy(BUCKET, "files/")
 
 
 def test_the_session_uses_the_assumed_credentials():
