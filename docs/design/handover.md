@@ -16,7 +16,10 @@ State when this was written, with `dev` at #88 (the pipeline ledger, step 9). Ch
 
 **Built, and run for real in dev**
 
-- **Remote running.** `dia pipeline preflight --remote` starts a task on the shared
+- **Remote running.** (`--remote` runs the *deployed* image, not your working tree: a new command only
+  works with `--remote` after it is merged to `dev` and CI has deployed it. Seen when
+  `dia pipeline text --remote` ran before its PR was merged: the task stopped with "No such command".)
+  `dia pipeline preflight --remote` starts a task on the shared
   ECS cluster, follows its logs, and exits with the task's exit code. `dia pipeline
   tasks` (with `--mine`), `tasks logs <id> [--follow]` and `tasks stop <id>` work
   against real ECS. All six preflight checks pass in a task, including Neptune.
@@ -232,6 +235,30 @@ State when this was written, with `dev` at #88 (the pipeline ledger, step 9). Ch
   new modules (`TASK_MODULES`, including `dia.extractors`, which proves `pdfplumber` and `python-docx`
   are in the image). **Not done yet:** the deletions listed in the plan (a later PR), and a real run as a task.
 
+- **Extractors: text and tables once, in reading order (#90).** The PDF extractor
+  wrote each table as markdown and then the page text, which already holds the table's text, so every
+  table appeared twice. A pasted screenshot's window frame was also read as a table. Word wrote all
+  paragraphs, then all tables, and repeated a merged cell once per column it spans. Now:
+  - PDF (`extractors/pdf.py`): tables are found with `find_tables`, kept only if `looks_like_table`
+    (`extractors/tables.py`: at least 2 rows and 2 columns, and at least 25% of the cells filled,
+    after empty rows and columns are dropped); the text inside a kept table is left out of the page
+    text; and each table is written where it sits on the page, between the text above and below it.
+    A grid that fails the test stays ordinary text. Text beside a table, at its height, comes after it.
+  - Word (`extractors/docx.py`): paragraphs and tables in document order; a merged cell is written once
+    (the other positions it covers are empty cells).
+  - PDF: a table has a blank line on each side, so two tables with no text between them stay two
+    blocks and do not read as one long table.
+  - Both: cells are one line, `|` is escaped, empty rows and columns are dropped. The
+    `--- Page N Tables ---` and `--- Document Text ---` markers are gone (nothing read them).
+  - On the 14 real PDFs from the local trial, words fell from 102,768 to 74,613 (27%), with table text
+    exactly once (the plain page text has 71,730 words; the rest is table content it lacks). Word: 2%
+    fewer words, mostly merged cells. The speed is the same (10.8 s against 11.2 s on the largest PDF).
+    The pasted-screenshot case falls from 3,593 to 1,244 words but is not clean: part of the screenshot
+    still reads as tables.
+  - Not handled: headers, footers, text boxes, nested tables and content controls in Word; text in
+    two columns beside each other (read in the PDF's own order); scanned PDFs (they have no text and
+    fail as "no text extracted").
+
 **Not started:** every stage after the text stage.
 
 **Old code still in the repo.** The rest of `src/dia` is the first build: `extract-text`
@@ -280,9 +307,11 @@ ledger took about 40 seconds. Forty documents took about 15 seconds more, about 
   the 40 span only 8 spend IDs. So "the latest 10" for the trial is about 1 to 3 cases, not 10. Decide
   how to pick the trial's documents (by newer-export date, by spreading over cases, or by name) before
   the `--remote --limit 10` run. This is the open question from section 2 on what "latest" means.
-- The extracted text of that case starts with a table that holds an email client's toolbar text
-  (`--- Page 1 Tables --- | Outlook Search | ...`): the extractor's table output on a pasted
-  screenshot. It is the extractor's behaviour, which this stage keeps as it is.
+- The extracted text of that case began with a table that held an email client's toolbar text
+  (`--- Page 1 Tables --- | Outlook Search | ...`), and the extractors wrote every table's text
+  twice. Both are fixed by #90 (see section 1). Outputs made
+  before that fix are not redone by the ledger (it does not record the code version as a reason to
+  redo), so merge the fix **before** the first `--remote` run.
 
 **What it does.** For GATS, list the documents bucket, read the label of each PDF and Word file,
 extract its text, and write one output JSON per document. A document is recorded as done in the
@@ -572,6 +601,12 @@ it is your call. The `graph-extraction-runner` branch is abandoned.
 what you don't need.
 
 ## 4. Open actions (not code)
+
+- **Evaluate the extraction on a larger sample** (a future task, not blocking). The 25% filled share
+  in `extractors/tables.py` (`MIN_FILLED_SHARE`) was chosen from 14 PDFs: try it on a few hundred, with
+  a short list of documents read by eye, and tune it. In the same pass: compare other PDF parsers
+  against pdfplumber on real tables and two-column pages, decide on OCR for scanned PDFs, and whether
+  Word headers, footers, text boxes and nested tables matter. Record the numbers here.
 
 - **`gds-idea-dia` cannot deploy to prod yet.** In `gds-idea-cdk-access`, add
   `"gds-idea-dia",` (no `@<repo-id>` suffix, matching its dev entry) to the list in
