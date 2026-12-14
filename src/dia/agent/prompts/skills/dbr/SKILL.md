@@ -121,110 +121,42 @@ immediately with `business_case_all` / `sr_bids_all` / `contract_finder_all` / `
 
 ## Required Athena queries (minimum 8, sequential)
 
-1. `list_athena_tables` - discover all tables.
-2. `get_table_schema` for each table you intend to query.
+Structured data comes from the gateway's dataset tools (see `<athena_schema_reference>`).
+For each dataset, call `<dataset>___read_sql` with no arguments, then with `tables` set to the
+tables you need, BEFORE writing SQL. Follow the rules and notes it returns for casting, dates
+and department names. Never join across datasets; query each separately.
 
-3. GATS - total requested / approved / risk by department:
-   ```sql
-   SELECT OrganisationSubmitter,
-          COUNT(*) AS cases,
-          SUM(TotalValueRequested) AS requested,
-          SUM(TotalValueApproved) AS approved,
-          AVG(RiskScore) AS avg_risk
-   FROM "gats-assurance-ai".<gats_cases_table>
-   WHERE LOWER(OrganisationSubmitter) LIKE '%<department, lowercase>%'
-   GROUP BY OrganisationSubmitter
-   ```
+1. `gats-assurance___read_sql`, `contracts___read_sql`, `gmpp___read_sql` and
+   `service-assessments___read_sql` - list tables, then describe the ones you will query.
 
-4. SR25 - RDEL/CDEL totals and uplifts for the department:
-   ```sql
-   SELECT department, total_rdel, total_cdel, rdel_uplift, cdel_uplift, benefit_cost_ratio
-   FROM "gats-assurance-ai".<sr25_table>
-   WHERE LOWER(department) LIKE '%<department, lowercase>%'
-   ```
+2. GATS (`gats-assurance`, the cases table) - total requested, approved and risk for the
+   department: cases, requested vs approved value, average risk.
 
-5. Contracts - total spend and contract count by seller for this department:
-   ```sql
-   SELECT seller_name,
-          COUNT(*) AS contracts,
-          SUM(TRY_CAST(REPLACE(REPLACE(value, ',', ''), '£', '') AS BIGINT)) AS total_value
-   FROM assurance_contracts.extracted_contracts
-   WHERE LOWER(buyer_name) LIKE '%<department, lowercase>%'
-   GROUP BY seller_name
-   ORDER BY total_value DESC
-   LIMIT 50
-   ```
+3. SR25 bids (`gats-assurance`, the bids table) - the department's RDEL, CDEL, uplifts and
+   benefit-cost ratio.
 
-6. Contracts - top 20 contracts by value with title and category:
-   ```sql
-   SELECT title, seller_name, value, digital_spend_category, lifecycle_stage
-   FROM assurance_contracts.extracted_contracts
-   WHERE LOWER(buyer_name) LIKE '%<department, lowercase>%'
-   ORDER BY TRY_CAST(REPLACE(REPLACE(value, ',', ''), '£', '') AS BIGINT) DESC
-   LIMIT 20
-   ```
+4. Contracts (`contracts`) - total spend and contract count by supplier for the department.
 
-7. Contracts - aggregate spend by digital_spend_category:
-   ```sql
-   SELECT digital_spend_category,
-          COUNT(*) AS contracts,
-          SUM(TRY_CAST(REPLACE(REPLACE(value, ',', ''), '£', '') AS BIGINT)) AS total_value
-   FROM assurance_contracts.extracted_contracts
-   WHERE LOWER(buyer_name) LIKE '%<department, lowercase>%'
-   GROUP BY digital_spend_category
-   ORDER BY total_value DESC
-   ```
+5. Contracts - the 20 largest contracts by value, with title, supplier and category.
 
-8. GMPP - all projects for the department with IPA confidence, whole life cost, variance:
-   ```sql
-   SELECT "Project Name",
-          "IPA Delivery Confidence Assessment",
-          "Whole Life Cost (£m)",
-          "Financial Year Variance (%)",
-          "Schedule Narrative",
-          "SRO Name"
-   FROM assurance_contracts.gmpp_24_25
-   WHERE LOWER(Department) LIKE '%<department, lowercase>%'
-   ```
+6. Contracts - spend aggregated by digital spend category.
 
-9. GMPP - projects rated Amber/Red or Red (flag these):
-   ```sql
-   SELECT "Project Name", "IPA Delivery Confidence Assessment", "Whole Life Cost (£m)"
-   FROM assurance_contracts.gmpp_24_25
-   WHERE LOWER(Department) LIKE '%<department, lowercase>%'
-     AND ("IPA Delivery Confidence Assessment" LIKE '%Amber%'
-          OR "IPA Delivery Confidence Assessment" LIKE '%Red%')
-   ```
+7. GMPP (`gmpp`) - all the department's projects with IPA delivery confidence, whole-life
+   cost and variance against baseline.
 
-10. Service Standard - count of assessments by stage and outcome for the department:
-    ```sql
-    SELECT stage, outcome, COUNT(*) AS assessments
-    FROM "gats-assurance".service_assessments_snapshot20251217
-    WHERE LOWER(department) LIKE '%<department, lowercase>%'
-    GROUP BY stage, outcome
-    ORDER BY stage, outcome
-    ```
+8. GMPP - the projects rated Amber or Red (flag these).
 
-11. Service Standard - most-frequently-failed Standard points:
-    ```sql
-    SELECT
-      SUM(CASE WHEN points_notmet_1  IS NOT NULL AND points_notmet_1  != '' THEN 1 ELSE 0 END) AS p1,
-      SUM(CASE WHEN points_notmet_2  IS NOT NULL AND points_notmet_2  != '' THEN 1 ELSE 0 END) AS p2,
-      SUM(CASE WHEN points_notmet_3  IS NOT NULL AND points_notmet_3  != '' THEN 1 ELSE 0 END) AS p3,
-      SUM(CASE WHEN points_notmet_4  IS NOT NULL AND points_notmet_4  != '' THEN 1 ELSE 0 END) AS p4,
-      SUM(CASE WHEN points_notmet_5  IS NOT NULL AND points_notmet_5  != '' THEN 1 ELSE 0 END) AS p5,
-      SUM(CASE WHEN points_notmet_6  IS NOT NULL AND points_notmet_6  != '' THEN 1 ELSE 0 END) AS p6,
-      SUM(CASE WHEN points_notmet_7  IS NOT NULL AND points_notmet_7  != '' THEN 1 ELSE 0 END) AS p7,
-      SUM(CASE WHEN points_notmet_8  IS NOT NULL AND points_notmet_8  != '' THEN 1 ELSE 0 END) AS p8,
-      SUM(CASE WHEN points_notmet_9  IS NOT NULL AND points_notmet_9  != '' THEN 1 ELSE 0 END) AS p9,
-      SUM(CASE WHEN points_notmet_10 IS NOT NULL AND points_notmet_10 != '' THEN 1 ELSE 0 END) AS p10,
-      SUM(CASE WHEN points_notmet_11 IS NOT NULL AND points_notmet_11 != '' THEN 1 ELSE 0 END) AS p11
-    FROM "gats-assurance".service_assessments_snapshot20251217
-    WHERE LOWER(department) LIKE '%<department, lowercase>%'
-    ```
+9. Service Standard (`service-assessments`) - assessments by stage and outcome for the
+   department.
 
-12. Service Standard cross-link - match `service_name` to programmes from graph/KB and to
-    `"Project Name"` in `gmpp_24_25`.
+10. Service Standard - the Standard points most often not met.
+
+11. Service Standard cross-link - match service names to programmes from the graph and KBs, and
+    to GMPP project names. Match them yourself: there is no join key between datasets.
+
+12. Optional, where relevant: `workforce-commission` (DDaT headcount, grade and civil servant /
+    contractor mix; no pay data) and `digital-performance` (service metrics, legacy IT,
+    critical data assets).
 
 ## Required GOV.UK web searches (minimum 2)
 
@@ -326,7 +258,7 @@ Group by: In-Flight | Pipeline | At Risk | Completed.
 - **5.2 GATS Risk Profile**
 - **5.3 NAO and PAC Findings**
 - **5.4 Systemic Risks**
-- **5.5 Service Quality - GDS Service Standard** - Source: `"gats-assurance".service_assessments_snapshot20251217`.
+- **5.5 Service Quality - GDS Service Standard** - Source: the `service-assessments` dataset.
   - Services assessed (table: service_name, stage, type, assessment_date, outcome)
   - Pass rate by stage (Alpha / Beta / Live)
   - Most-frequently-failed Service Standard points across the department (aggregate across

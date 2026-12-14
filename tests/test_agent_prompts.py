@@ -1,5 +1,8 @@
 """Smoke + unit tests for dia.agent.prompts — system prompt templates and fragment helpers."""
 
+from pathlib import Path
+
+import dia.agent.prompts
 from dia.agent.prompts.fragments.common_rules import hard_gates
 from dia.agent.prompts.fragments.house_style import REPORT_HOUSE_STYLE
 from dia.agent.prompts.fragments.tools_and_sources import department_matching_rules
@@ -227,3 +230,62 @@ def test_dbr_output_card_embeds_uppercased_department_name():
 def test_dbr_output_card_default_department():
     result = dbr_output_card()
     assert "HOME OFFICE" in result
+
+
+# --- Athena tools: the default prompt and the DBR skill name the gateway's tools ---
+
+_REMOVED_ATHENA_NAMES = [
+    "list_athena_tables",
+    "get_table_schema",
+    "execute_sql",
+    "extracted_contracts",
+    "spend_controls_data_export",
+    "workforce_commision_26",
+    "service_assessments_snapshot20251217",
+]
+
+_DBR_SKILL = Path(dia.agent.prompts.__file__).parent / "skills" / "dbr" / "SKILL.md"
+
+
+def test_default_system_prompt_names_no_removed_athena_tool_or_table():
+    prompt = get_default_system_prompt("Home Office")
+
+    assert [name for name in _REMOVED_ATHENA_NAMES if name in prompt] == []
+
+
+def test_default_system_prompt_names_the_gateway_sql_tools():
+    prompt = get_default_system_prompt("Home Office")
+
+    assert "<dataset>___read_sql" in prompt
+    assert "<dataset>___run_sql" in prompt
+
+
+def test_default_system_prompt_lists_every_gateway_dataset():
+    prompt = get_default_system_prompt()
+
+    for dataset in [
+        "gats-assurance",
+        "contracts",
+        "gmpp",
+        "service-assessments",
+        "workforce-commission",
+        "digital-performance",
+    ]:
+        assert f"`{dataset}`" in prompt
+
+
+def test_default_system_prompt_leaves_department_matching_to_the_dataset_notes():
+    assert "DEPARTMENT NAME MATCHING" not in get_default_system_prompt("Home Office")
+
+
+def test_dbr_skill_names_no_removed_athena_tool_or_table():
+    text = _DBR_SKILL.read_text()
+
+    assert [name for name in _REMOVED_ATHENA_NAMES if name in text] == []
+
+
+def test_dbr_skill_calls_read_sql_before_querying():
+    text = _DBR_SKILL.read_text()
+
+    assert "___read_sql" in text
+    assert "___run_sql" not in text or text.index("___read_sql") < text.index("___run_sql")

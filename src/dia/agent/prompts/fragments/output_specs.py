@@ -45,7 +45,7 @@ COMMON_CITATION_RULES = block(
     |---|-------------|------------------|------|-------------------|
     | 1 | NAO | <exact report title> | <year> | 30% figure; VfM finding on X |
     | 2 | KB:sr25 | <department> SR25 bid | 2024/25 | RDEL/CDEL asks for programme Y |
-    | 3 | ATHENA | assurance_contracts.<table> — top contracts by value | data as at <date> | Canonical contract ledger |
+    | 3 | ATHENA | contracts dataset — top contracts by value | data as at <date> | Canonical contract ledger |
     | 4 | GOV.UK | <publication title + URL> | <pub date> | Published strategy context |
 
     Source type is one of: GRAPH, KB:gats, KB:sr25, KB:sr21, KB:nao, KB:efficiency,

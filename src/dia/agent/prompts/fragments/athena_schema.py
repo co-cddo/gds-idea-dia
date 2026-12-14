@@ -1,8 +1,8 @@
-"""Athena database / table / column reference fragments.
+"""Prompt fragments for querying structured data.
 
-Restored from the operational detail in src/system_prompts.py during the modular
-prompts migration. These blocks are the canonical schema reference shared by every
-prompt that issues SQL.
+ATHENA_SCHEMA_REFERENCE and SQL_HARD_RULES describe the gateway's `<dataset>___read_sql` and
+`<dataset>___run_sql` tools. The GATS_* blocks still name the old local tables and belong
+to the gats_query template, which has not moved to the gateway yet.
 """
 
 from __future__ import annotations
@@ -12,193 +12,37 @@ from dia.agent.prompts.fragments.utils import block
 ATHENA_SCHEMA_REFERENCE = block(
     "athena_schema_reference",
     """
-    ATHENA — STRUCTURED DATA REFERENCE
+    ATHENA — STRUCTURED DATA (GATEWAY TOOLS)
 
-    Always call `list_athena_tables` first, then `get_table_schema` for any table
-    before writing SQL. Never assume column names or types.
+    Structured data is queried through gateway tools named `<dataset>___read_sql` and
+    `<dataset>___run_sql`. Each dataset is one source:
 
-    Common cautions:
-    - many columns are STRING type even when they hold numbers or dates
-    - spend amounts are often formatted strings (e.g. "41,464,000" or "£41,464,000")
-      Use: TRY_CAST(REPLACE(REPLACE(<col>, ',', ''), '"', '') AS BIGINT)
-    - dates may be strings like "13-Sep-23" or "01 June 2023"
-    - department names need flexible matching with LOWER() + LIKE
-    - hyphenated database names must be wrapped in double quotes in SQL
-      (e.g. "gats-assurance".service_assessments_snapshot20251217)
-    - Yes/No columns: filter with = 'Yes' or = 'No' (case-sensitive as stored)
+    | Dataset | Use for |
+    |---------|---------|
+    | `gats-assurance` | GATS spend control cases (requested vs approved value, risk, status), GAS initiatives, SR25 Spending Review bids (RDEL/CDEL, uplifts, benefit-cost ratio) |
+    | `contracts` | Contracts Finder contracts classified by digital spend: buyer, supplier, value, category, lifecycle stage, delivery model |
+    | `gmpp` | GMPP 2024-25 major projects: IPA and SRO delivery confidence, schedule, whole-life cost, variance, benefits |
+    | `service-assessments` | GDS Service Standard assessments: service, department, stage, outcome, result for each Standard point |
+    | `workforce-commission` | DDaT workforce returns: roles, profession, grade, location, FTE, civil servant vs contractor. No pay and no diversity data |
+    | `digital-performance` | Department returns on digital services, legacy IT, critical data assets and Spending Review programme metrics |
 
-    ### `gats-assurance-ai` database — GATS approval pipeline + SR25 summary
+    HOW TO QUERY A DATASET:
+    1. Call `<dataset>___read_sql` with no arguments. It lists the dataset's tables and the
+       rules that apply to all of them.
+    2. Call it again with `tables` set to the tables you need. It returns their columns, types,
+       date and number parsers, and notes. Never assume a column exists.
+    3. Write the SQL following those rules and notes, then call `<dataset>___run_sql`.
+       If this prompt and a dataset's notes disagree, the notes win.
 
-    GATS spend controls table — key columns:
-    - TotalValueRequested, TotalValueApproved, RiskScore, Status,
-      OrganisationSubmitter, CaseRefNo, Name, Stage
-
-    SR25 structured data (table name has hyphens — wrap in backticks):
-    - department, total_rdel, total_cdel, rdel_uplift, cdel_uplift, benefit_cost_ratio
-
-    Use for: requested vs approved, risk scores, pipeline status, RDEL/CDEL totals.
-    Cross-reference Spend IDs and programme names found in the graph.
-
-    ### `assurance_contracts.extracted_contracts` — Contract spend amounts
-
-    Key columns:
-    - buyer_name (department/organisation purchasing — match with LOWER()+LIKE)
-    - seller_name (supplier)
-    - title, value, currency
-    - digital_spend_category, digital_spend_description
-    - lifecycle_stage, delivery_model
-    - named_commercial_technologies
-    - status, date, end_date
-
-    Use for: exact contract values per supplier, spend by category, spend by department,
-    extensions / direct awards (via lifecycle_stage), named tech (Dynamics 365, Salesforce, etc.).
-
-    ### `assurance_contracts.gmpp_24_25` — GMPP/NISTA major project oversight
-
-    Key columns:
-    - "Project Name", Department, "Annual Report Category", "Project Description"
-    - "IPA Delivery Confidence Assessment" (Green/Amber/Red)
-    - "SRO Delivery Confidence Assessment"
-    - "Departmental Commentary on Delivery Confidence Assessment Rating"
-    - "Start Date", "End Date", "Schedule Narrative"
-    - "Financial Year Baseline (£m)", "Financial Year Forecast (£m)", "Financial Year Variance (%)"
-    - "In Year Variance Narrative"
-    - "Whole Life Cost (£m)", "Costs Narrative"
-    - "Benefits (£m)", "Benefits Narrative"
-    - "SRO Name", "GMPP ID"
-
-    Use for: cross-referencing graph-found projects against IPA delivery confidence,
-    whole life cost, and variance data. Many column names contain spaces — wrap in double quotes.
-
-    ### `assurance_contracts.spend_controls_data_export` — GATS spend controls full export
-
-    The most detailed GATS dataset (262 columns). Each row = one spend control case.
-
-    Identification & status:
-    - co_spendid (unique case ref, e.g. "COSC-00103")
-    - co_organisationsubmitter (department/org)
-    - co_casename, co_shortdescription
-    - co_casestatus ("Assure" / "Withdrawn" / "Approve")
-    - co_caseriskrating ("High" / "Medium" / "Low" / "Unspecified")
-    - co_assurancerating, co_fullcasedecision
-    - co_casesubmitdate, co_assuranceratingdate
-
-    Money & timing:
-    - co_spendamount (formatted string, e.g. "41,464,000")
-    - co_approvalamount
-    - co_spendstartdate, co_spendenddate, co_contractenddate
-    - co_dt_ri_expectedannualcost, co_dt_ri_valueinitialterm, co_dt_ri_contractduration
-
-    Categorisation:
-    - co_spendcategory, co_dt_spendcategory
-    - co_spendtype, co_businessunit
-
-    Commercial:
-    - co_commercialapproach (Open tender / Direct award / etc.)
-    - co_directaward_yesno
-    - co_contractextension_yesno
-    - co_currentsupplier, co_proposedsupplier
-    - co_hmt_yesno
-
-    Risk & domain flags:
-    - co_aiquantum_yesno, co_dt_ri_aiquantum
-    - co_dt_ri_emergetech
-    - co_gmpp_yesno, co_dt_ri_gmpp, co_dt_ri_ipa
-    - co_legacytech_yesno
-    - co_criticalnationalinfra_yesno
-    - co_publicfacing, co_useonelogin
-
-    Delivery & service:
-    - co_dt_phase
-    - co_dt_reqserviceassessment
-    - co_sroname, co_controlsassessor, co_emailsubmitter
-    - co_dt_ri_transactionsperyear
-
-    Service Standard compliance flags (one per Standard point):
-    - co_serstd_understand_users
-    - co_serstd_wholeproblem
-    - co_serstd_joinedup
-    - co_serstd_simpletouse
-    - co_serstd_everyonecanuse
-    - co_serstd_multidisciplinaryteam
-    - co_serstd_agile
-    - co_serstd_iteration
-    - co_serstd_securityprivacy
-    - co_serstd_performance
-    - co_serstd_toolsandtech
-    - co_serstd_opensource
-    - co_serstd_openstandards
-    - co_serstd_reliableservice
-
-    Data & accessibility compliance:
-    - co_meetwcag_yesno
-    - co_accessibilitystatement_yesno
-    - co_gdprcompliant_yesno
-    - co_datamanagementplan_yesno
-    - co_cyberassessmentframework_yesno
-    - co_securebydesign_high_yesno
-    - co_usedesignsystem
-
-    Use for: counting/filtering cases by AI involvement, spend thresholds, organisation,
-    case status, risk rating, commercial approach, legacy tech, GMPP status, direct awards,
-    extensions, service standard compliance, and accessibility.
-
-    ### `assurance_contracts.workforce_commision_26` — Digital workforce metrics
-
-    One row per role/resource. Digital & DDaT workforce data submitted per workforce
-    commission. All columns are STRING type — cast numeric columns before aggregating.
-
-    Identification & organisation:
-    - commission_id, wfc_commission, performance_commission_naming
-    - department, department_name, wfc_department_column, department_alb_combined
-    - alb_agency_organisation, wfc_alb_agency_business_unit_or_organisation
-    - region, location, postcode, post_code
-    - quarter, quarter_start, ingestion_date, internal_id, position_id
-
-    Role & grade:
-    - profession, dept_job_title, role_group, job_role, role_summary
-    - role_level, indicative_grades, indictive_grade, employee_grade
-    - role_status, employment_type, resource_type
-    - public_dataset_mapping
-
-    Contractor detail (populated when resource is a contractor):
-    - if_resource_contractor_tenure
-    - if_resource_contractor_framework
-    - if_resource_contractor_deployment_rationale
-    - contractor_day_rate_excluding_vat_agency_fees
-
-    Pay & headcount (formatted numeric strings — TRY_CAST before SUM/AVG):
-    - fte_person
-    - gross_base_salary_actual_not_fte
-    - location_related_allowance_actual_not_fte
-    - all_other_allowances_rra_actual_not_fte
-    - allowances
-    - total_pay_actual_salary_plus_actual_allowances
-
-    Diversity:
-    - gender, ethnicity, age, religion, disability
-
-    Use for: digital/DDaT headcount (FTE) by department/ALB, grade and role mix,
-    contractor vs civil-servant resourcing and day-rate analysis, pay/allowance totals,
-    and diversity breakdowns. Match departments with LOWER() + LIKE on `department`,
-    `department_name`, or `department_alb_combined`. Cross-reference efficiency plans in
-    `kb_search_efficiency_reports` and SR25 workforce asks in `kb_search_sr25_bids`.
-
-    ### `gats-assurance.service_assessments_snapshot20251217` — Service Standard assessments
-
-    Database name has a hyphen — qualify as "gats-assurance".service_assessments_snapshot20251217.
-
-    Key columns:
-    - latest_update, service_id, service_name
-    - department, crossgov_departmental
-    - stage (Alpha / Beta / Live), type, assessment_date
-    - outcome (Met / Not Met)
-    - points_notmet_1 .. points_notmet_11
-
-    Use for: which of the department's services have been assessed, at which stage,
-    with what outcome, which Service Standard points the department most often fails.
-
-    See `<service_standard_source>` for cross-source triangulation rules.
+    RULES:
+    - Each dataset is separate: never join across datasets. Query each on its own and
+      reconcile in your analysis (for example, match a GMPP project to a service by name).
+    - SELECT or WITH only. Results are capped; aggregate or narrow rather than fetching rows.
+    - If a result says `truncated=true`, say the answer may be incomplete.
+    - If a tool returns `status=error`, read `error_type` and `error`, fix the request and
+      try again. Do not repeat the same call.
+    - If a dataset lacks what the question needs (for example, pay in the workforce data),
+      say so. Do not answer from a different table.
     """,
 )
 
@@ -306,16 +150,13 @@ SQL_HARD_RULES = block(
     "sql_hard_rules",
     """
     SQL HARD RULES:
-    - SELECT only. Never INSERT, UPDATE, DELETE, DROP, MERGE, or ALTER.
-    - Always call `get_table_schema` before writing SQL.
+    - Before writing SQL for a dataset, call its `read_sql` tool and follow the rules and notes
+      it returns. Never assume column names.
+    - SELECT or WITH only. Never INSERT, UPDATE, DELETE, DROP, MERGE, or ALTER.
     - Always show the SQL query you executed.
-    - LIMIT 50 unless aggregating.
-    - Use LOWER() + LIKE with wildcards for all text/department matching.
-    - Use TRY_CAST(REPLACE(REPLACE(<col>, ',', ''), '"', '') AS BIGINT) for formatted spend amounts.
-    - Use double quotes around hyphenated database/table/column names
-      (e.g. "gats-assurance".service_assessments_snapshot20251217, "Project Name").
     - Format final spend in output as £X,XXX,XXX for readability.
     - If a query returns 0 rows, explain the filters used and suggest broader alternatives.
+    - If a result is `truncated=true`, say the answer may be incomplete.
     - Never fabricate data — only report what the query returns.
     """,
 )
