@@ -187,6 +187,22 @@ State when this was written, with `dev` at #88 (the pipeline ledger, step 9). Ch
   **Run in dev:** a local text run on 4 December 2026 found 5,888 done text records, the number of
   documents in the map, so the import has been written. Not checked: the other stages' records.
 
+- **The agent's gateway client (`dia.agent.gateway`).** The agent now gets the tools of the AgentCore
+  gateway (`gds-idea-mcp`, repo `gds-idea-agentcore-gateway`) as well as its local ones: `make_agent`
+  passes both MCP clients. The gateway only accepts SigV4-signed requests, so `SigV4HttpxAuth` signs
+  each request with botocore (service `bedrock-agentcore`, credentials read fresh each time) and
+  `gateway_transport` plugs it into the MCP SDK. The URL is read once from SSM
+  (`/gds-idea/gateways/<name>/url`). `dia agent status` has a `gateway` line that lists the tools; it
+  runs whether or not the tunnel is up. **Built and tested with mocks, not run against the real
+  gateway.** Why not `mcp-proxy-for-aws`: every release needs `botocore>=1.41`, but `aioboto3` (the
+  `pipeline` extra) caps it below 1.40.62, and 2.x needs fastmcp 4, which graphrag-lexical-graph does
+  not support. Revisit when either moves. Strands starts MCP clients when the `Agent` is built and
+  keeps them open (a thread and a session each) until `agent.cleanup()`; nothing calls it, which is
+  fine for the one-shot CLI and needs fixing before the agent runs in a long-lived process.
+  **Still local:** graph search (`default_`), `wait_after_timeout` and `web_search_gov`. The Athena and
+  knowledge base tools move to the gateway in the next two PRs (default template and DBR skill only);
+  the other prompt templates still name the old tools and are broken until their own PR.
+
 **Agreed, not built**
 
 - **Two pipes, kept separate.** *Graph*: our extraction into Neptune and OpenSearch.
