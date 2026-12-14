@@ -12,11 +12,12 @@ COMMON_TOOL_REFERENCE = block(
                 "default_ — GraphRAG knowledge graph (params: query, mode, entity_name)",
                 "search_ — helper to find relevant graph tools where available",
                 "wait_after_timeout — call before every throttled graph retry (mandatory)",
-                "kb_search_gats_business_cases — full-text GATS business cases (OBCs / SOCs / FBCs)",
-                "kb_search_sr25_bids — SR25 spending review bids (current investment plans)",
-                "kb_search_sr21_bids — SR21 spending review bids (historical baseline; NOT in graph)",
-                "kb_search_nao_reports — NAO reports and PAC findings (NOT in graph)",
-                "kb_search_efficiency_reports — interim efficiencies reports per department (SR25 follow-up; efficiency savings focus + SR27 plans; NOT in graph)",
+                "gats-business-cases___retrieve — full-text GATS business cases (OBCs / SOCs / FBCs)",
+                "sr25-bids___retrieve — SR25 spending review bids (current investment plans)",
+                "sr21-bids___retrieve — SR21 spending review bids (historical baseline; NOT in graph)",
+                "nao-reports___retrieve — NAO reports and PAC findings (NOT in graph)",
+                "efficiency-reports-26___retrieve — interim efficiencies reports per department (SR25 follow-up; efficiency savings focus + SR27 plans; NOT in graph)",
+                "other-reports___retrieve — other reports and presentations across government (NOT in graph)",
                 "<dataset>___read_sql — list a dataset's tables, or describe tables (columns, rules, notes). Call before writing SQL (mandatory)",
                 "<dataset>___run_sql — run read-only Athena SQL on one dataset (datasets: gats-assurance, contracts, gmpp, service-assessments, workforce-commission, digital-performance)",
                 "web_search_gov — search GOV.UK publications",
@@ -117,42 +118,52 @@ COMMON_TOOLS_AND_SOURCES = block(
 
     ### 2. Knowledge Bases — TARGETED DETAIL & HISTORICAL CONTEXT
 
-    `kb_search_gats_business_cases` — same documents as the graph's business case nodes.
+    Each knowledge base is a gateway tool named `<name>___retrieve`. It takes one parameter,
+    `query` (a natural-language question or phrase), and returns up to 5 passages, each with its
+    source document and a relevance score. Put the specific names, terms or topics you need in
+    the query. If nothing relevant comes back, rephrase and try again. If a result says
+    `truncated=true`, say the answer may be incomplete.
+
+    `gats-business-cases___retrieve` — same documents as the graph's business case nodes.
     The graph gives entities and connections; this KB gives PRECISE PASSAGES. Use for:
     exact cost breakdowns, full risk register entries with likelihood/impact, options
     appraisals, governance structures, benefits realisation plans, commercial strategy,
     delivery milestones.
 
-    `kb_search_sr25_bids` — full text of SR25 spending review submissions. Use for:
+    `sr25-bids___retrieve` — full text of SR25 spending review submissions. Use for:
     exact RDEL/CDEL by year (25/26 through 28/29), CDEL profiles, efficiency savings targets,
     headcount plans, uplift justifications, BCR calculations.
 
-    `kb_search_sr21_bids` — NOT in the graph. SR21 (2021) submissions. Historical baseline.
+    `sr21-bids___retrieve` — NOT in the graph. SR21 (2021) submissions. Historical baseline.
     Use to: compare SR21 commitments against SR25 asks, identify programmes funded in SR21
     but absent from SR25 (abandoned?), track how programme scope and cost evolved.
     Key question: "what did the department say it would build for SR21 money and did it?"
 
-    `kb_search_nao_reports` — NOT in the graph. NAO reports and PAC findings.
+    `nao-reports___retrieve` — NOT in the graph. NAO reports and PAC findings.
     Cross-reference EVERY major programme, supplier, and capability area found in other
     sources. Search by: (1) programme name, (2) supplier name, (3) capability area
     (e.g. "identity verification", "case management"), (4) department + "digital".
     Look for: cost overruns, delivery failures, systemic issues, unacted recommendations,
     value-for-money judgements.
 
-    `kb_search_efficiency_reports` — NOT in the graph. Per-department interim efficiencies
+    `efficiency-reports-26___retrieve` — NOT in the graph. Per-department interim efficiencies
     reports produced as a FOLLOW-UP to the SR25 bids. Use for: where a department intends to
     focus its efficiency savings, the profile/scale of those savings, and its priorities and
-    plans for the upcoming SR27 spending review bids. Pairs naturally with `kb_search_sr25_bids`
+    plans for the upcoming SR27 spending review bids. Pairs naturally with `sr25-bids___retrieve`
     (what was asked for) — this KB shows how the department now plans to deliver savings and
     what it will bid for next. For workforce-efficiency questions, triangulate with the
-    `workforce-commission` dataset (actual headcount and civil servant / contractor mix; it has no pay data).
+    `workforce-commission` dataset (actual headcount and civil servant / contractor mix; it has
+    no pay data).
+
+    `other-reports___retrieve` — NOT in the graph. Other reports and presentations across
+    government. Use for context the other knowledge bases do not hold.
 
     KB usage rules:
     - Use ONLY AFTER the graph has surfaced specific entities to investigate, unless graph
       coverage is thin (then KBs become fallback discovery).
-    - For each major programme: query gats KB AND sr25 KB.
-    - For programmes with SR21 history: query sr21 KB to understand evolution.
-    - For every major programme, supplier, and risk: query nao KB.
+    - For each major programme: query the gats-business-cases KB AND the sr25-bids KB.
+    - For programmes with SR21 history: query the sr21-bids KB to understand evolution.
+    - For every major programme, supplier, and risk: query the nao-reports KB.
 
     ### 3. Athena SQL — QUANTITATIVE EVIDENCE
 

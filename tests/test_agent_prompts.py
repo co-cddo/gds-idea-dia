@@ -289,3 +289,38 @@ def test_dbr_skill_calls_read_sql_before_querying():
 
     assert "___read_sql" in text
     assert "___run_sql" not in text or text.index("___read_sql") < text.index("___run_sql")
+
+
+# --- Knowledge bases: the default prompt and the DBR skill name the gateway's retrieve tools ---
+
+_RETRIEVE_TOOLS = [
+    "gats-business-cases___retrieve",
+    "sr25-bids___retrieve",
+    "sr21-bids___retrieve",
+    "nao-reports___retrieve",
+    "efficiency-reports-26___retrieve",
+]
+
+
+def test_default_system_prompt_names_no_removed_kb_tool():
+    assert "kb_search" not in get_default_system_prompt("Home Office")
+
+
+def test_default_system_prompt_names_every_gateway_retrieve_tool():
+    prompt = get_default_system_prompt("Home Office")
+
+    assert [tool for tool in [*_RETRIEVE_TOOLS, "other-reports___retrieve"] if tool not in prompt] == []
+
+
+def test_default_system_prompt_does_not_promise_a_result_count_parameter():
+    assert "top_k" not in get_default_system_prompt("Home Office")
+
+
+def test_dbr_skill_names_no_removed_kb_tool():
+    assert "kb_search" not in _DBR_SKILL.read_text()
+
+
+def test_dbr_skill_names_the_retrieve_tools_for_its_knowledge_base_phase():
+    text = _DBR_SKILL.read_text()
+
+    assert [tool for tool in _RETRIEVE_TOOLS if tool not in text] == []
