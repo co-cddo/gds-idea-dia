@@ -147,8 +147,10 @@ def _patch_check(**overrides):
         "_connect_stores": patch("dia.agent.runtime._connect_stores"),
         "_start_mcp_server": patch("dia.agent.runtime._start_mcp_server"),
         "_run_agent": patch("dia.agent.runtime._run_agent"),
+        "_list_gateway_tools": patch("dia.agent.runtime._list_gateway_tools"),
     }
     mocks = {name: p.start() for name, p in patches.items()}
+    mocks["_list_gateway_tools"].return_value = ["gmpp___read_sql"]
     mocks["_is_port_open"].return_value = True
     mocks["neptune_endpoint"].return_value = "neptune-endpoint"
     mocks["_connect_stores"].return_value = ("graph_store", "vector_store")
@@ -163,7 +165,7 @@ def test_check_happy_path_all_ok():
         result = check(tunnel=True)
 
         mocks["register_tunnel_host"].assert_called_once()
-        assert result == {"tunnel": "OK", "stores": "OK", "mcp_server": "OK"}
+        assert result == {"tunnel": "OK", "stores": "OK", "mcp_server": "OK", "gateway": "OK"}
     finally:
         _stop_all(patches)
 
@@ -176,7 +178,7 @@ def test_check_tunnel_skipped_when_tunnel_false_but_stores_and_mcp_server_still_
         mocks["_is_port_open"].assert_not_called()
         mocks["_connect_stores"].assert_called_once()
         mocks["_start_mcp_server"].assert_called_once()
-        assert result == {"tunnel": "SKIPPED", "stores": "OK", "mcp_server": "OK"}
+        assert result == {"tunnel": "SKIPPED", "stores": "OK", "mcp_server": "OK", "gateway": "OK"}
     finally:
         _stop_all(patches)
 
@@ -194,7 +196,7 @@ def test_check_stores_and_mcp_server_skipped_when_tunnel_fails():
         mocks["register_tunnel_host"].assert_not_called()
         mocks["_connect_stores"].assert_not_called()
         mocks["_start_mcp_server"].assert_not_called()
-        assert result == {"tunnel": "FAILED", "stores": "SKIPPED", "mcp_server": "SKIPPED"}
+        assert result == {"tunnel": "FAILED", "stores": "SKIPPED", "mcp_server": "SKIPPED", "gateway": "OK"}
     finally:
         _stop_all(patches)
 
@@ -205,7 +207,7 @@ def test_check_mcp_server_skipped_when_stores_fails():
         result = check(tunnel=True)
 
         mocks["_start_mcp_server"].assert_not_called()
-        assert result == {"tunnel": "OK", "stores": "FAILED", "mcp_server": "SKIPPED"}
+        assert result == {"tunnel": "OK", "stores": "FAILED", "mcp_server": "SKIPPED", "gateway": "OK"}
     finally:
         _stop_all(patches)
 
@@ -215,7 +217,7 @@ def test_check_mcp_server_failure_is_reported_not_raised():
     try:
         result = check(tunnel=True)
 
-        assert result == {"tunnel": "OK", "stores": "OK", "mcp_server": "FAILED"}
+        assert result == {"tunnel": "OK", "stores": "OK", "mcp_server": "FAILED", "gateway": "OK"}
     finally:
         _stop_all(patches)
 
@@ -227,5 +229,63 @@ def test_check_never_calls_run_agent(tunnel):
         check(tunnel=tunnel)
 
         mocks["_run_agent"].assert_not_called()
+    finally:
+        _stop_all(patches)
+
+
+# --- the gateway check ---
+
+
+def test_check_gateway_failure_is_reported_not_raised():
+    patches, mocks = _patch_check(_list_gateway_tools=RuntimeError("403"))
+    try:
+        result = check(tunnel=True)
+
+        assert result["gateway"] == "FAILED"
+    finally:
+        _stop_all(patches)
+
+
+def test_check_gateway_fails_when_it_lists_no_tools():
+    patches, mocks = _patch_check()
+    try:
+        mocks["_list_gateway_tools"].return_value = []
+
+        result = check(tunnel=True)
+
+        assert result["gateway"] == "FAILED"
+    finally:
+        _stop_all(patches)
+
+
+def test_check_gateway_failure_does_not_skip_the_other_checks():
+    patches, mocks = _patch_check(_list_gateway_tools=RuntimeError("403"))
+    try:
+        result = check(tunnel=True)
+
+        assert result == {"tunnel": "OK", "stores": "OK", "mcp_server": "OK", "gateway": "FAILED"}
+    finally:
+        _stop_all(patches)
+
+
+def test_check_gateway_still_runs_when_the_tunnel_fails():
+    patches, mocks = _patch_check()
+    try:
+        mocks["_is_port_open"].return_value = False
+
+        result = check(tunnel=True)
+
+        mocks["_list_gateway_tools"].assert_called_once()
+        assert result["gateway"] == "OK"
+    finally:
+        _stop_all(patches)
+
+
+def test_check_gateway_runs_when_tunnel_is_off():
+    patches, mocks = _patch_check()
+    try:
+        result = check(tunnel=False)
+
+        assert result["gateway"] == "OK"
     finally:
         _stop_all(patches)

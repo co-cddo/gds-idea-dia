@@ -162,7 +162,7 @@ def test_gateway_client_defaults_to_one_that_uses_the_signed_gateway_transport()
 def test_a_given_gateway_client_is_used_instead_of_building_one():
     with (
         patch("dia.agent.agents.Agent"),
-        patch("dia.agent.agents._make_gateway_mcp_client") as mock_make,
+        patch("dia.agent.agents.make_gateway_mcp_client") as mock_make,
     ):
         make_agent("a prompt", model=object(), mcp_client=object(), gateway_client=object(), callback_handler=object())
 

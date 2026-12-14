@@ -6,7 +6,7 @@ from contextlib import nullcontext
 from dia.agent.config import settings
 from dia.agent.models import AgentInput, AgentResponse, CheckStatus
 from dia.agent.patches import apply_all
-from dia.agent.steps import _connect_stores, _run_agent, _start_mcp_server
+from dia.agent.steps import _connect_stores, _list_gateway_tools, _run_agent, _start_mcp_server
 from dia.agent.tunnel import _is_port_open, ensure_tunnel_open
 from dia.clients.neptune import register_tunnel_host
 
@@ -14,8 +14,24 @@ logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
 
+def _check_gateway() -> CheckStatus:
+    """OK if the AgentCore gateway answers a signed request and lists at least one tool."""
+    try:
+        tools = _list_gateway_tools()
+    except Exception as e:
+        logger.error("gateway check failed: %s", e, exc_info=True)
+        return CheckStatus.FAILED
+    if not tools:
+        logger.error("gateway check failed: the gateway lists no tools")
+        return CheckStatus.FAILED
+    return CheckStatus.OK
+
+
 def check(*, tunnel: bool = True) -> dict[str, CheckStatus]:
     """Connectivity check: tunnel -> stores -> mcp_server, skipping later steps on failure. No LLM call.
+
+    The gateway check is independent of those three: it always runs, and a failure in
+    one never skips the other.
 
     The tunnel check is read-only - it verifies something is already
     listening on the configured tunnel port. It does not spawn or tear
@@ -26,6 +42,7 @@ def check(*, tunnel: bool = True) -> dict[str, CheckStatus]:
         "tunnel": CheckStatus.SKIPPED,
         "stores": CheckStatus.SKIPPED,
         "mcp_server": CheckStatus.SKIPPED,
+        "gateway": _check_gateway(),
     }
 
     if tunnel:

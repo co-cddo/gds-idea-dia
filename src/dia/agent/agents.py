@@ -95,7 +95,7 @@ def _make_mcp_client(url: str | None = None) -> MCPClient:
     return MCPClient(_transport)
 
 
-def _make_gateway_mcp_client() -> MCPClient:
+def make_gateway_mcp_client() -> MCPClient:
     """Build an MCPClient for the AgentCore gateway (its URL is read from SSM when it starts)."""
     return MCPClient(gateway_transport)
 
@@ -124,7 +124,7 @@ def make_agent(
     if mcp_client is None:
         mcp_client = _make_mcp_client(server_url_override)
     if gateway_client is None:
-        gateway_client = _make_gateway_mcp_client()
+        gateway_client = make_gateway_mcp_client()
     if model is None:
         model = make_model()
     if callback_handler is None:

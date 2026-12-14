@@ -8,7 +8,7 @@ split out of runtime.py.
 
 from unittest.mock import MagicMock, patch
 
-from dia.agent.steps import _connect_stores, _run_agent, _start_mcp_server
+from dia.agent.steps import _connect_stores, _list_gateway_tools, _run_agent, _start_mcp_server
 
 # ---------------------------------------------------------------------------
 # _connect_stores
@@ -144,3 +144,30 @@ def test_run_agent_returns_result_as_str():
 
         assert result == "12345"
         assert isinstance(result, str)
+
+
+# ---------------------------------------------------------------------------
+# _list_gateway_tools
+# ---------------------------------------------------------------------------
+
+
+def _tool(name):
+    return MagicMock(tool_spec={"name": name})
+
+
+def test_list_gateway_tools_returns_the_tool_names():
+    client = MagicMock()
+    client.__enter__.return_value = client
+    client.list_tools_sync.return_value = [_tool("gmpp___read_sql"), _tool("nao-reports___retrieve")]
+    with patch("dia.agent.steps.agents.make_gateway_mcp_client", return_value=client):
+        assert _list_gateway_tools() == ["gmpp___read_sql", "nao-reports___retrieve"]
+
+
+def test_list_gateway_tools_stops_the_client_afterwards():
+    client = MagicMock()
+    client.__enter__.return_value = client
+    client.list_tools_sync.return_value = []
+    with patch("dia.agent.steps.agents.make_gateway_mcp_client", return_value=client):
+        _list_gateway_tools()
+
+    client.__exit__.assert_called_once()
