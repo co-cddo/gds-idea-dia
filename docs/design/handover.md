@@ -206,10 +206,15 @@ State when this was written, with `dev` at #88 (the pipeline ledger, step 9). Ch
   gateway's notes are the one place they live. Differences from the old tools: contracts come from
   `taxonomised_contracts`, the workforce data has no pay or diversity columns, and each result is capped.
   `ATHENA_SCHEMA_REFERENCE`, `SQL_HARD_RULES` and the common rules are shared fragments, so every template
-  now gets the new text. **Not yet moved:** the other templates' own SQL sections
-  (`*_athena_queries`, `GATS_*`, `templates/dbr.py`) still name the old tools and tables and are broken
-  until they move to skills. **Still local:** graph search (`default_`), `wait_after_timeout`,
-  `web_search_gov` and the `kb_search_*` tools (next PR).
+  now gets the new text. **The knowledge bases are on the gateway too.** The local `kb_search_*` tools and
+  the agent's use of the `dia-kb-arns` secret are removed; the agent uses `<name>___retrieve`
+  (`gats-business-cases`, `sr25-bids`, `sr21-bids`, `nao-reports`, `efficiency-reports-26`, and the new
+  `other-reports`). Each call returns up to 5 passages and there is no `top_k` (it was 10). Not checked:
+  that the gateway's knowledge base IDs match the ones in the old secret. The secret itself is still
+  deployed by CDK; remove it in a later infra PR. **Not yet moved:** the other templates' own SQL and KB
+  sections (`*_athena_queries`, `kb_search_*` in `query_templates.py`, `GATS_*`, `templates/dbr.py`) still
+  name the old tools and tables and are broken until they move to skills. **Still local:** graph search
+  (`default_`), `wait_after_timeout` and `web_search_gov`.
 
 **Agreed, not built**
 
