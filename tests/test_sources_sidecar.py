@@ -15,6 +15,7 @@ from dia.sources.sidecar import (
     from_json,
     is_document_key,
     is_sidecar_key,
+    label_metadata,
     parse_date,
     sidecar_key,
     to_json,
@@ -281,6 +282,16 @@ def test_from_json_rejects_a_missing_document_type():
     text = json.dumps({"metadataAttributes": {"date": 20250101}})
     with pytest.raises(SidecarError, match="invalid metadata"):
         from_json(text)
+
+
+# --- label_metadata ---
+
+
+def test_label_metadata_leaves_out_fields_that_are_not_set_and_writes_the_date_as_text():
+    sidecar = Sidecar(document_type="business_case", date=parse_date("2025"), alb="Some ALB")
+
+    assert label_metadata(sidecar) == {"document_type": "business_case", "alb": "Some ALB", "date": "2025-01-01"}
+    assert label_metadata(Sidecar(document_type="business_case")) == {"document_type": "business_case"}
 
 
 # --- check ---
