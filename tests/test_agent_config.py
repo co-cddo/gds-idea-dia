@@ -1,6 +1,5 @@
 """Tests for dia.agent.config — Settings secret resolution."""
 
-import json
 from unittest.mock import patch
 
 from dia.agent.config import Settings
