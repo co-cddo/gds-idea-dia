@@ -52,11 +52,11 @@ class DocxExtractor:
                 logger.debug("Skipping malformed table row", exc_info=True)
                 continue
             # python-docx gives a merged cell once for every grid position it covers.
-            rows.append([self._text_once(cell, seen) for cell in cells])
+            rows.append([self._text_of_first_occurrence(cell, seen) for cell in cells])
         return rows
 
     @staticmethod
-    def _text_once(cell: "_Cell", seen: set) -> str:
+    def _text_of_first_occurrence(cell: "_Cell", seen: set) -> str:
         """The cell's text, or nothing if this cell has already been written in this table.
 
         A merged cell is the same `<w:tc>` element at every position it covers. `_tc` is private in
