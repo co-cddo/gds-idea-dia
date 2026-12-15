@@ -248,12 +248,14 @@ _DBR_SKILL = Path(dia.agent.prompts.__file__).parent / "skills" / "dbr" / "SKILL
 
 
 def test_default_system_prompt_names_no_removed_athena_tool_or_table():
+    """The default prompt must not mention the deleted local Athena tools or their tables."""
     prompt = get_default_system_prompt("Home Office")
 
     assert [name for name in _REMOVED_ATHENA_NAMES if name in prompt] == []
 
 
 def test_default_system_prompt_names_the_gateway_sql_tools():
+    """The default prompt tells the agent to use the gateway's read_sql and run_sql tools."""
     prompt = get_default_system_prompt("Home Office")
 
     assert "<dataset>___read_sql" in prompt
@@ -261,6 +263,7 @@ def test_default_system_prompt_names_the_gateway_sql_tools():
 
 
 def test_default_system_prompt_lists_every_gateway_dataset():
+    """Every dataset the gateway serves is named in the default prompt."""
     prompt = get_default_system_prompt()
 
     for dataset in [
@@ -275,20 +278,61 @@ def test_default_system_prompt_lists_every_gateway_dataset():
 
 
 def test_default_system_prompt_leaves_department_matching_to_the_dataset_notes():
+    """Department-name rules come from each dataset's notes, not from a fixed LIKE table."""
     assert "DEPARTMENT NAME MATCHING" not in get_default_system_prompt("Home Office")
 
 
+def test_default_system_prompt_limits_retries_of_a_failed_query():
+    """A failing query is retried at most three times, then reported."""
+    assert "at most 3 attempts" in get_default_system_prompt("Home Office")
+
+
 def test_dbr_skill_names_no_removed_athena_tool_or_table():
+    """The DBR skill must not mention the deleted local Athena tools or their tables."""
     text = _DBR_SKILL.read_text()
 
     assert [name for name in _REMOVED_ATHENA_NAMES if name in text] == []
 
 
-def test_dbr_skill_calls_read_sql_before_querying():
+def test_dbr_skill_reads_a_dataset_before_running_sql_on_it():
+    """The skill names read_sql and run_sql, and read_sql comes first."""
     text = _DBR_SKILL.read_text()
 
     assert "___read_sql" in text
-    assert "___run_sql" not in text or text.index("___read_sql") < text.index("___run_sql")
+    assert "___run_sql" in text
+    assert text.index("___read_sql") < text.index("___run_sql")
+
+
+def test_dbr_skill_covers_all_14_service_standard_points():
+    """The gateway's service assessments have 14 points, not the old 11."""
+    text = _DBR_SKILL.read_text()
+
+    assert "all 14 points" in text
+    assert "points_notmet" not in text
+
+
+def test_dbr_skill_counts_risk_levels_instead_of_averaging_them():
+    """GATS risk is a category (High, Medium, Low, Unspecified), so it can only be counted."""
+    text = _DBR_SKILL.read_text()
+
+    assert "number of cases at each risk level" in text
+    assert "average risk" not in text.lower()
+    assert "GATS Risk Score" not in text
+
+
+def test_dbr_skill_uses_the_combined_ipa_or_sro_gmpp_rating():
+    """Each GMPP project has an IPA or an SRO rating, so using one column alone misses most."""
+    text = _DBR_SKILL.read_text()
+
+    assert "given by either the IPA or the" in text
+    assert "IPA Rating" not in text
+
+
+def test_dbr_skill_names_no_table_columns_from_the_old_tools():
+    """Column names come from the gateway's notes, not from the skill."""
+    text = _DBR_SKILL.read_text()
+
+    assert [name for name in ["digital_spend_category", "points_notmet", "Project Name"] if name in text] == []
 
 
 # --- Knowledge bases: the default prompt and the DBR skill name the gateway's retrieve tools ---
@@ -303,24 +347,29 @@ _RETRIEVE_TOOLS = [
 
 
 def test_default_system_prompt_names_no_removed_kb_tool():
+    """The default prompt must not mention the deleted local kb_search tools."""
     assert "kb_search" not in get_default_system_prompt("Home Office")
 
 
 def test_default_system_prompt_names_every_gateway_retrieve_tool():
+    """Every knowledge base on the gateway is named in the default prompt."""
     prompt = get_default_system_prompt("Home Office")
 
     assert [tool for tool in [*_RETRIEVE_TOOLS, "other-reports___retrieve"] if tool not in prompt] == []
 
 
 def test_default_system_prompt_does_not_promise_a_result_count_parameter():
+    """The gateway's retrieve tools take only a query, so the prompt must not mention top_k."""
     assert "top_k" not in get_default_system_prompt("Home Office")
 
 
 def test_dbr_skill_names_no_removed_kb_tool():
+    """The DBR skill must not mention the deleted local kb_search tools."""
     assert "kb_search" not in _DBR_SKILL.read_text()
 
 
 def test_dbr_skill_names_the_retrieve_tools_for_its_knowledge_base_phase():
+    """The DBR skill's knowledge base phase names the gateway's retrieve tools."""
     text = _DBR_SKILL.read_text()
 
     assert [tool for tool in _RETRIEVE_TOOLS if tool not in text] == []

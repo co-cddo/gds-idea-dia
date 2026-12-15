@@ -127,13 +127,15 @@ immediately with `business_case_all` / `sr_bids_all` / `contract_finder_all` / `
 Structured data comes from the gateway's dataset tools (see `<athena_schema_reference>`).
 For each dataset, call `<dataset>___read_sql` with no arguments, then with `tables` set to the
 tables you need, BEFORE writing SQL. Follow the rules and notes it returns for casting, dates
-and department names. Never join across datasets; query each separately.
+and department names, then run the SQL with `<dataset>___run_sql`. Never join across datasets;
+query each separately.
 
 1. `gats-assurance___read_sql`, `contracts___read_sql`, `gmpp___read_sql` and
    `service-assessments___read_sql` - list tables, then describe the ones you will query.
 
-2. GATS (`gats-assurance`, the cases table) - total requested, approved and risk for the
-   department: cases, requested vs approved value, average risk.
+2. GATS (`gats-assurance`, the cases table) - for the department: number of cases, requested
+   vs approved value, and the number of cases at each risk level (risk is a category, so
+   count it; do not average it).
 
 3. SR25 bids (`gats-assurance`, the bids table) - the department's RDEL, CDEL, uplifts and
    benefit-cost ratio.
@@ -144,15 +146,17 @@ and department names. Never join across datasets; query each separately.
 
 6. Contracts - spend aggregated by digital spend category.
 
-7. GMPP (`gmpp`) - all the department's projects with IPA delivery confidence, whole-life
-   cost and variance against baseline.
+7. GMPP (`gmpp`) - all the department's projects with delivery confidence, whole-life cost
+   and variance against baseline. Each project has one rating, given by either the IPA or the
+   SRO, so use the combined rating the dataset's notes describe and say who gave it. Filtering
+   on one column alone misses most projects.
 
-8. GMPP - the projects rated Amber or Red (flag these).
+8. GMPP - the projects rated Amber or Red, using the same combined rating (flag these).
 
 9. Service Standard (`service-assessments`) - assessments by stage and outcome for the
    department.
 
-10. Service Standard - the Standard points most often not met.
+10. Service Standard - the Standard points most often not met, across all 14 points.
 
 11. Service Standard cross-link - match service names to programmes from the graph and KBs, and
     to GMPP project names. Match them yourself: there is no join key between datasets.
@@ -218,7 +222,7 @@ For every programme, produce an entry:
 - Total Cost: £Xm | RDEL: £Xm | CDEL: £Xm (source)
 - Key Suppliers: [names] (source)
 - Technology: [platforms / systems] (source)
-- GATS Risk Score: [X] | GMPP IPA Rating: [Green / Amber / Red]
+- GATS risk level: [X] | GMPP delivery confidence: [Green / Amber / Red] (given by IPA or SRO)
 - SRO: [name if known]
 - SR21 History: [what was originally planned / funded]
 - Key Risks: [from business case or KB evidence]
@@ -248,13 +252,13 @@ Group by: In-Flight | Pipeline | At Risk | Completed.
 ```
 
 - **3.2 Concentration Risk**
-- **3.3 Spend by Category** - Table: digital_spend_category | Total £m | Contract count [n]
+- **3.3 Spend by Category** - Table: digital spend category | Total £m | Contract count [n]
 
 ### 4. FINANCIAL PICTURE
 - **4.1 Total Digital Spend Summary** - Contract spend total | GATS pipeline total | GMPP whole life cost total
 - **4.2 SR25 vs SR21** - RDEL: SR25 ask £Xm vs SR21 settlement £Xm (delta). CDEL: SR25 ask £Xm vs SR21 settlement £Xm (delta). Key uplift justifications. SR21 commitments not continued in SR25.
-- **4.3 GATS Approval Pipeline** - Requested vs approved. Risk score distribution. Approval rate.
-- **4.4 GMPP Delivery Variances** - Table: Project | WLC Baseline £m | WLC Forecast £m | Variance % | IPA Rating
+- **4.3 GATS Approval Pipeline** - Requested vs approved. Number of cases at each risk level. Approval rate.
+- **4.4 GMPP Delivery Variances** - Table: Project | WLC Baseline £m | WLC Forecast £m | Variance % | Delivery confidence (IPA or SRO)
 
 ### 5. ASSURANCE AND RISK
 - **5.1 IPA / GMPP Delivery Confidence**
@@ -262,12 +266,11 @@ Group by: In-Flight | Pipeline | At Risk | Completed.
 - **5.3 NAO and PAC Findings**
 - **5.4 Systemic Risks**
 - **5.5 Service Quality - GDS Service Standard** - Source: the `service-assessments` dataset.
-  - Services assessed (table: service_name, stage, type, assessment_date, outcome)
+  - Services assessed (table: service, stage, type, assessment date, outcome)
   - Pass rate by stage (Alpha / Beta / Live)
-  - Most-frequently-failed Service Standard points across the department (aggregate across
-    `points_notmet_1` .. `points_notmet_11`)
+  - Most-frequently-failed Service Standard points across the department (all 14 points)
   - Cross-link table: which assessed services map to programmes from the graph, business
-    cases, GMPP `Project Name`, or GATS cases - and where outcomes contradict the
+    cases, GMPP project names, or GATS cases - and where outcomes contradict the
     financial / delivery-confidence picture (e.g. funded + Green GMPP but failing the
     Standard, or Live + Met with no graph / contracts trace).
 
