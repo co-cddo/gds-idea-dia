@@ -40,7 +40,8 @@ ATHENA_SCHEMA_REFERENCE = block(
     - SELECT or WITH only. Results are capped; aggregate or narrow rather than fetching rows.
     - If a result says `truncated=true`, say the answer may be incomplete.
     - If a tool returns `status=error`, read `error_type` and `error`, fix the request and
-      try again. Do not repeat the same call.
+      try again. Do not repeat the same call. Make at most 3 attempts at one query; if it still
+      fails, say what failed and what you could not answer.
     - If a dataset lacks what the question needs (for example, pay in the workforce data),
       say so. Do not answer from a different table.
     """,
