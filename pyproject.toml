@@ -57,6 +57,7 @@ agent = [
     "fastmcp>=2.14.1",
     "graphrag-lexical-graph>=3.19.1",
     "html-for-docx>=1.2.0",
+    "httpx>=0.27",
     "llama-index-vector-stores-opensearch>=0.6.2",
     "markdown>=3.10.3",
     "numpy<2",                          # pinned: blis (spacy, via graphrag-lexical-graph) requires numpy<2
