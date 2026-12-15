@@ -17,7 +17,8 @@ up as a plain factory function today.
 
 from unittest.mock import patch
 
-from dia.agent.agents import make_default_agent, make_model
+from dia.agent.agents import make_agent, make_default_agent, make_model
+from dia.agent.gateway import gateway_transport
 
 
 def test_manual_thinking_model_gets_enabled_type_and_budget_tokens():
@@ -135,3 +136,34 @@ def test_default_agent_handles_none_department():
         assert isinstance(prompt, str)
         assert prompt != ""
         assert "None" not in prompt
+
+
+# --- make_agent() (which tool sources the agent gets) ---
+
+
+def test_agent_gets_both_the_local_and_the_gateway_tools():
+    local, gateway = object(), object()
+    with patch("dia.agent.agents.Agent") as mock_agent:
+        make_agent("a prompt", model=object(), mcp_client=local, gateway_client=gateway, callback_handler=object())
+
+        assert mock_agent.call_args.kwargs["tools"] == [local, gateway]
+
+
+def test_gateway_client_defaults_to_one_that_uses_the_signed_gateway_transport():
+    with (
+        patch("dia.agent.agents.Agent"),
+        patch("dia.agent.agents.MCPClient") as mock_client,
+    ):
+        make_agent("a prompt", model=object(), mcp_client=object(), callback_handler=object())
+
+        mock_client.assert_called_once_with(gateway_transport)
+
+
+def test_a_given_gateway_client_is_used_instead_of_building_one():
+    with (
+        patch("dia.agent.agents.Agent"),
+        patch("dia.agent.agents.make_gateway_mcp_client") as mock_make,
+    ):
+        make_agent("a prompt", model=object(), mcp_client=object(), gateway_client=object(), callback_handler=object())
+
+        mock_make.assert_not_called()
