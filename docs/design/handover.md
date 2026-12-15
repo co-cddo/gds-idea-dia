@@ -196,8 +196,9 @@ State when this was written, with `dev` at #88 (the pipeline ledger, step 9). Ch
   httpx does not sign a redirected request again. `dia agent status` has a `gateway` line, `OK` or `FAILED` (no tool
   list): it fails if the gateway lists no tools or a tool name is over Bedrock's 64 characters, and it runs
   whether or not the tunnel is up. **The gateway is required:** if it cannot be reached or signed for,
-  `dia agent ask` fails when the agent is built, and `dia agent status` is FAILED overall. **Built and tested with mocks, not run against the real
-  gateway.** Why not `mcp-proxy-for-aws`: every release needs `botocore>=1.41`, but `aioboto3` (the
+  `dia agent ask` fails when the agent is built, and `dia agent status` is FAILED overall. **Tested with mocks, and `dia agent status` has been run
+  against the real dev gateway and reports `gateway: OK`** (the signing works). No agent question has been
+  asked through it yet. Why not `mcp-proxy-for-aws`: every release needs `botocore>=1.41`, but `aioboto3` (the
   `pipeline` extra) caps it below 1.40.62, and 2.x needs fastmcp 4, which graphrag-lexical-graph does
   not support. Revisit when either moves. Strands starts MCP clients when the `Agent` is built and
   keeps them open (a thread and a session each) until `agent.cleanup()`; nothing calls it, which is
