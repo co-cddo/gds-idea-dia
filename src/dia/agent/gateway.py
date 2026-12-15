@@ -3,11 +3,15 @@
 The gateway only accepts requests signed with AWS SigV4 (IAM auth). The MCP
 client sends plain HTTP, so `gateway_transport` gives it an HTTP client that
 signs every request with the current boto3 credentials.
+
+The gateway is required: if it cannot be reached or a request cannot be signed,
+the agent fails when it is built.
 """
 
-from collections.abc import Generator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Generator
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from functools import cache
+from typing import Any
 
 import boto3
 import httpx
@@ -19,6 +23,9 @@ from dia.agent.config import settings
 from dia.clients.session import get_session
 
 SIGNING_NAME = "bedrock-agentcore"
+
+# Bedrock rejects tool names longer than this.
+MAX_TOOL_NAME_LENGTH = 64
 
 # The MCP SDK's own defaults: 30 s for a request, 5 minutes between events on a stream.
 _TIMEOUT = httpx.Timeout(30.0, read=300.0)
@@ -39,7 +46,7 @@ class SigV4HttpxAuth(httpx.Auth):
 
     requires_request_body = True
 
-    def __init__(self, session: boto3.Session, service: str, region: str):
+    def __init__(self, session: boto3.Session, *, service: str, region: str) -> None:
         """Create the signer.
 
         Args:
@@ -52,7 +59,13 @@ class SigV4HttpxAuth(httpx.Auth):
         self._region = region
 
     def auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response, None]:
-        """Add the SigV4 headers to `request` before it is sent."""
+        """Add the SigV4 headers to `request` before it is sent.
+
+        Raises:
+            RuntimeError: If the session has no credentials. Nothing here catches it: it
+                propagates through httpx and the MCP client, and surfaces when the agent is
+                built (or as FAILED in `dia agent status`).
+        """
         credentials = self._session.get_credentials()
         if credentials is None:
             raise RuntimeError("No AWS credentials found to sign the gateway request.")
@@ -81,11 +94,11 @@ def gateway_url_parameter(gateway_name: str) -> str:
 
 
 @cache
-def gateway_url(gateway_name: str = settings.gateway_name) -> str:
+def gateway_url(gateway_name: str | None = None) -> str:
     """Read a gateway's URL from SSM Parameter Store, once per process.
 
     Args:
-        gateway_name: Name of the gateway.
+        gateway_name: Name of the gateway. Defaults to `settings.gateway_name`.
 
     Returns:
         The gateway's MCP endpoint URL.
@@ -94,27 +107,27 @@ def gateway_url(gateway_name: str = settings.gateway_name) -> str:
         botocore.exceptions.ClientError: if the parameter is missing or unreadable.
     """
     ssm = get_session().client("ssm", region_name=settings.aws_region)
-    return ssm.get_parameter(Name=gateway_url_parameter(gateway_name))["Parameter"]["Value"]
+    name = gateway_name or settings.gateway_name
+    return ssm.get_parameter(Name=gateway_url_parameter(name))["Parameter"]["Value"]
 
 
-def gateway_transport(url: str | None = None):
+def gateway_transport() -> AbstractAsyncContextManager[tuple[Any, Any, Any]]:
     """Return an MCP streamable-HTTP transport to the gateway that signs each request.
 
-    The URL is looked up here, before any event loop starts, so the SSM call does
-    not block the MCP client's loop.
-
-    Args:
-        url: Gateway URL. Defaults to the one in SSM for `settings.gateway_name`.
+    Strands calls this inside its background event loop, so the SSM lookup of the gateway URL
+    runs there too. It counts towards the MCP client's start-up timeout.
 
     Returns:
         An async context manager, for `strands.tools.mcp.MCPClient` to use as its transport.
     """
-    return _open_transport(url or gateway_url())
+    return _open_transport(gateway_url())
 
 
 @asynccontextmanager
-async def _open_transport(url: str):
-    auth = SigV4HttpxAuth(get_session(), SIGNING_NAME, settings.aws_region)
-    async with httpx.AsyncClient(auth=auth, follow_redirects=True, timeout=_TIMEOUT) as client:
+async def _open_transport(url: str) -> AsyncIterator[tuple[Any, Any, Any]]:
+    auth = SigV4HttpxAuth(get_session(), service=SIGNING_NAME, region=settings.aws_region)
+    # Redirects are not followed: httpx does not sign a redirected request again, and the
+    # signature only covers the original URL. The gateway should not redirect.
+    async with httpx.AsyncClient(auth=auth, follow_redirects=False, timeout=_TIMEOUT) as client:
         async with streamable_http_client(url, http_client=client) as streams:
             yield streams

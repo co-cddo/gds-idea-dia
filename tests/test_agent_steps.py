@@ -160,7 +160,7 @@ def test_list_gateway_tools_returns_the_tool_names():
     client.__enter__.return_value = client
     client.list_tools_sync.return_value = [_tool("gmpp___read_sql"), _tool("nao-reports___retrieve")]
     with patch("dia.agent.steps.agents.make_gateway_mcp_client", return_value=client):
-        assert _list_gateway_tools() == ["gmpp___read_sql", "nao-reports___retrieve"]
+        assert _list_gateway_tools() == ("gmpp___read_sql", "nao-reports___retrieve")
 
 
 def test_list_gateway_tools_stops_the_client_afterwards():

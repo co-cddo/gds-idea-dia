@@ -192,8 +192,11 @@ State when this was written, with `dev` at #88 (the pipeline ledger, step 9). Ch
   passes both MCP clients. The gateway only accepts SigV4-signed requests, so `SigV4HttpxAuth` signs
   each request with botocore (service `bedrock-agentcore`, credentials read fresh each time) and
   `gateway_transport` plugs it into the MCP SDK. The URL is read once from SSM
-  (`/gds-idea/gateways/<name>/url`). `dia agent status` has a `gateway` line that lists the tools; it
-  runs whether or not the tunnel is up. **Built and tested with mocks, not run against the real
+  (`/gds-idea/gateways/<name>/url`), inside Strands' background loop. Redirects are not followed, because
+  httpx does not sign a redirected request again. `dia agent status` has a `gateway` line, `OK` or `FAILED` (no tool
+  list): it fails if the gateway lists no tools or a tool name is over Bedrock's 64 characters, and it runs
+  whether or not the tunnel is up. **The gateway is required:** if it cannot be reached or signed for,
+  `dia agent ask` fails when the agent is built, and `dia agent status` is FAILED overall. **Built and tested with mocks, not run against the real
   gateway.** Why not `mcp-proxy-for-aws`: every release needs `botocore>=1.41`, but `aioboto3` (the
   `pipeline` extra) caps it below 1.40.62, and 2.x needs fastmcp 4, which graphrag-lexical-graph does
   not support. Revisit when either moves. Strands starts MCP clients when the `Agent` is built and

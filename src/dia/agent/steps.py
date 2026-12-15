@@ -24,8 +24,8 @@ def _run_agent(department, query) -> str:
     return str(result)
 
 
-def _list_gateway_tools() -> list[str]:
+def _list_gateway_tools() -> tuple[str, ...]:
     """Connect to the AgentCore gateway and return the names of its tools. No LLM call."""
     client = agents.make_gateway_mcp_client()
     with client:
-        return [tool.tool_spec["name"] for tool in client.list_tools_sync()]
+        return tuple(tool.tool_spec["name"] for tool in client.list_tools_sync())
