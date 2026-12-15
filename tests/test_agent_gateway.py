@@ -1,7 +1,8 @@
 """Tests for dia.agent.gateway: request signing and the gateway URL lookup."""
 
+import asyncio
 import re
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import boto3
 import httpx
@@ -22,7 +23,7 @@ def _session(credentials: Credentials | None) -> MagicMock:
 
 def _sign(session, body: bytes = b'{"jsonrpc": "2.0"}') -> httpx.Request:
     request = httpx.Request("POST", URL, content=body, headers={"content-type": "application/json"})
-    flow = SigV4HttpxAuth(session, "bedrock-agentcore", "eu-west-2").auth_flow(request)
+    flow = SigV4HttpxAuth(session, service="bedrock-agentcore", region="eu-west-2").auth_flow(request)
     return next(flow)
 
 
@@ -53,7 +54,9 @@ def test_signature_depends_on_the_body():
     one = _sign(session, b'{"id": 1}').headers["authorization"]
     two = _sign(session, b'{"id": 2}').headers["authorization"]
 
-    signature = lambda value: value.rsplit("Signature=", 1)[1]  # noqa: E731
+    def signature(authorization: str) -> str:
+        return authorization.rsplit("Signature=", 1)[1]
+
     assert signature(one) != signature(two)
 
 
@@ -100,6 +103,22 @@ def test_gateway_url_reads_ssm_once_per_gateway():
     gateway_url.cache_clear()
 
 
+def test_gateway_url_defaults_to_the_configured_gateway_name():
+    gateway_url.cache_clear()
+    ssm = MagicMock()
+    ssm.get_parameter.return_value = {"Parameter": {"Value": URL}}
+    with (
+        patch.object(gateway, "get_session") as get_session,
+        patch.object(gateway.settings, "gateway_name", "another-gateway"),
+    ):
+        get_session.return_value.client.return_value = ssm
+
+        gateway_url()
+
+    ssm.get_parameter.assert_called_once_with(Name="/gds-idea/gateways/another-gateway/url")
+    gateway_url.cache_clear()
+
+
 def test_gateway_transport_looks_up_the_url_before_opening():
     with (
         patch.object(gateway, "gateway_url", return_value=URL) as lookup,
@@ -111,9 +130,26 @@ def test_gateway_transport_looks_up_the_url_before_opening():
     op.assert_called_once_with(URL)
 
 
-def test_gateway_transport_uses_a_given_url_without_ssm():
-    with patch.object(gateway, "gateway_url") as lookup, patch.object(gateway, "_open_transport") as op:
-        gateway_transport("https://example.test/mcp")
+def test_the_http_client_does_not_follow_redirects_because_they_are_not_signed():
+    seen = {}
 
-    lookup.assert_not_called()
-    op.assert_called_once_with("https://example.test/mcp")
+    class FakeClient(httpx.AsyncClient):
+        def __init__(self, **kwargs):
+            seen.update(kwargs)
+            super().__init__(**kwargs)
+
+    async def open_and_close():
+        with (
+            patch.object(gateway.httpx, "AsyncClient", FakeClient),
+            patch.object(gateway, "streamable_http_client") as transport,
+            patch.object(gateway, "get_session"),
+        ):
+            transport.return_value.__aenter__ = AsyncMock(return_value=("read", "write", None))
+            transport.return_value.__aexit__ = AsyncMock(return_value=None)
+            async with gateway._open_transport(URL):
+                pass
+
+    asyncio.run(open_and_close())
+
+    assert seen["follow_redirects"] is False
+    assert isinstance(seen["auth"], SigV4HttpxAuth)

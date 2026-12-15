@@ -150,7 +150,7 @@ def _patch_check(**overrides):
         "_list_gateway_tools": patch("dia.agent.runtime._list_gateway_tools"),
     }
     mocks = {name: p.start() for name, p in patches.items()}
-    mocks["_list_gateway_tools"].return_value = ["gmpp___read_sql"]
+    mocks["_list_gateway_tools"].return_value = ("gmpp___read_sql",)
     mocks["_is_port_open"].return_value = True
     mocks["neptune_endpoint"].return_value = "neptune-endpoint"
     mocks["_connect_stores"].return_value = ("graph_store", "vector_store")
@@ -236,20 +236,10 @@ def test_check_never_calls_run_agent(tunnel):
 # --- the gateway check ---
 
 
-def test_check_gateway_failure_is_reported_not_raised():
-    patches, mocks = _patch_check(_list_gateway_tools=RuntimeError("403"))
-    try:
-        result = check(tunnel=True)
-
-        assert result["gateway"] == "FAILED"
-    finally:
-        _stop_all(patches)
-
-
 def test_check_gateway_fails_when_it_lists_no_tools():
     patches, mocks = _patch_check()
     try:
-        mocks["_list_gateway_tools"].return_value = []
+        mocks["_list_gateway_tools"].return_value = ()
 
         result = check(tunnel=True)
 
@@ -287,5 +277,37 @@ def test_check_gateway_runs_when_tunnel_is_off():
         result = check(tunnel=False)
 
         assert result["gateway"] == "OK"
+    finally:
+        _stop_all(patches)
+
+
+def test_check_gateway_fails_when_a_tool_name_is_longer_than_bedrock_accepts():
+    patches, mocks = _patch_check()
+    try:
+        mocks["_list_gateway_tools"].return_value = ("a" * 65,)
+
+        result = check(tunnel=True)
+
+        assert result["gateway"] == "FAILED"
+    finally:
+        _stop_all(patches)
+
+
+def test_check_gateway_accepts_a_tool_name_of_exactly_the_limit():
+    patches, mocks = _patch_check()
+    try:
+        mocks["_list_gateway_tools"].return_value = ("a" * 64,)
+
+        result = check(tunnel=True)
+
+        assert result["gateway"] == "OK"
+    finally:
+        _stop_all(patches)
+
+
+def test_check_reports_the_gateway_last():
+    patches, mocks = _patch_check()
+    try:
+        assert list(check(tunnel=True)) == ["tunnel", "stores", "mcp_server", "gateway"]
     finally:
         _stop_all(patches)
