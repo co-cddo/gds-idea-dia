@@ -109,7 +109,7 @@ def _run(world, ledger, writer, embedder=None, **options):
         config=CONFIG,
         embeddings_model=MODEL,
         code_version="chunk-1",
-        read_text=world.read,
+        read_output=world.read,
         **options,
     )
 
@@ -302,7 +302,7 @@ def test_without_semantic_splitting_nothing_is_embedded(world, ledger, writer):
         config=ChunkingConfig(use_semantic_splitting=False),
         embeddings_model=MODEL,
         code_version="chunk-1",
-        read_text=world.read,
+        read_output=world.read,
     )
 
     assert (summary.done, summary.windows, embedder.calls) == (1, 0, [])
@@ -355,3 +355,8 @@ class TestReadTextOutput:
             s3 = boto3.client("s3", region_name="eu-west-2")
             with pytest.raises(ClientError):
                 read_text_output("s3://no-such-bucket/key.json", s3)
+
+
+def test_an_s3_location_needs_a_client():
+    with pytest.raises(ValueError, match="S3 client"):
+        read_text_output("s3://out/src/a.json")

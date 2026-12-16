@@ -9,7 +9,7 @@ from llama_index.core.node_parser import SentenceSplitter
 from llama_index.core.node_parser.text.semantic_splitter import SemanticSplitterNodeParser
 from llama_index.core.schema import Document
 
-from dia.chunking.semantic import replay, windows
+from dia.chunking.semantic import build_windows, replay
 from dia.config import ChunkingConfig
 
 SENTENCES = [
@@ -55,7 +55,7 @@ class _HashEmbedding(BaseEmbedding):
 
 
 def test_windows_are_each_sentence_with_its_neighbours():
-    split = windows(TEXT, ONE_NEIGHBOUR)
+    split = build_windows(TEXT, ONE_NEIGHBOUR)
 
     s = SENTENCES
     assert split.windows == [
@@ -69,7 +69,7 @@ def test_windows_are_each_sentence_with_its_neighbours():
 
 
 def test_replay_cuts_where_the_distance_is_above_the_percentile():
-    split = windows(TEXT, ONE_NEIGHBOUR)
+    split = build_windows(TEXT, ONE_NEIGHBOUR)
     vectors = _vectors_with_distances([0.05, 0.08, 0.30, 0.07, 0.06])
 
     chunks = replay(split, vectors, ONE_NEIGHBOUR)
@@ -78,14 +78,14 @@ def test_replay_cuts_where_the_distance_is_above_the_percentile():
 
 
 def test_replay_without_a_clear_break_still_returns_the_whole_text():
-    split = windows(TEXT, ONE_NEIGHBOUR)
+    split = build_windows(TEXT, ONE_NEIGHBOUR)
     vectors = [[1.0, 0.0]] * 6
 
     assert "".join(replay(split, vectors, ONE_NEIGHBOUR)) == TEXT
 
 
 def test_replay_can_run_again_with_other_vectors():
-    split = windows(TEXT, ONE_NEIGHBOUR)
+    split = build_windows(TEXT, ONE_NEIGHBOUR)
     first = replay(split, _vectors_with_distances([0.05, 0.08, 0.30, 0.07, 0.06]), ONE_NEIGHBOUR)
     second = replay(split, _vectors_with_distances([0.30, 0.05, 0.05, 0.05, 0.05]), ONE_NEIGHBOUR)
     again = replay(split, _vectors_with_distances([0.05, 0.08, 0.30, 0.07, 0.06]), ONE_NEIGHBOUR)
@@ -95,7 +95,7 @@ def test_replay_can_run_again_with_other_vectors():
 
 
 def test_a_wrong_number_of_vectors_is_an_error():
-    split = windows(TEXT, ONE_NEIGHBOUR)
+    split = build_windows(TEXT, ONE_NEIGHBOUR)
 
     with pytest.raises(ValueError, match="expected 6 vectors, got 5"):
         replay(split, [[1.0, 0.0]] * 5, ONE_NEIGHBOUR)
@@ -103,7 +103,7 @@ def test_a_wrong_number_of_vectors_is_an_error():
 
 @pytest.mark.parametrize("text", ["", "   \n "])
 def test_text_with_nothing_in_it_has_no_windows_and_no_chunks(text):
-    split = windows(text, ONE_NEIGHBOUR)
+    split = build_windows(text, ONE_NEIGHBOUR)
 
     assert split.windows == []
     assert replay(split, [], ONE_NEIGHBOUR) == []
@@ -127,7 +127,7 @@ def test_matches_llama_index_two_stage_splitting_over_several_pieces():
     )
     expected = [node.text for node in semantic(expected_pieces)]
 
-    split = windows(text, config)
+    split = build_windows(text, config)
     chunks = replay(split, [_hash_vector(w) for w in split.windows], config)
 
     assert chunks == expected
@@ -145,7 +145,7 @@ def test_without_semantic_splitting_the_pieces_are_the_chunks_and_nothing_is_emb
     config = ChunkingConfig(sentence_chunk_size=30, sentence_chunk_overlap=5, use_semantic_splitting=False)
     text = " ".join(f"Sentence number {i} says something." for i in range(20))
 
-    split = windows(text, config)
+    split = build_windows(text, config)
     chunks = replay(split, [], config)
 
     assert split.windows == []
@@ -157,4 +157,4 @@ def test_without_semantic_splitting_vectors_are_not_expected():
     config = ChunkingConfig(use_semantic_splitting=False)
 
     with pytest.raises(ValueError, match="expected 0 vectors, got 1"):
-        replay(windows(TEXT, config), [[1.0]], config)
+        replay(build_windows(TEXT, config), [[1.0]], config)

@@ -12,8 +12,8 @@ A document is recorded as failed only for its own problem: its windows cannot be
 (`DocumentEmbeddingError`), or it gives no chunks. Any other error, such as an expired login,
 stops the run, so it does not mark every remaining document as failed.
 
-Not recorded, so a later run looks at them again: a text record with no output location (the
-legacy import made those), and a text output that is missing or at another version.
+Not recorded, so a later run looks at them again: a text record with no output location, and a
+text output that is missing or at another version.
 """
 
 from __future__ import annotations
@@ -22,13 +22,12 @@ import logging
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
-from typing import Any
 
 from dia.chunking.embedder import DocumentEmbeddingError
 from dia.chunking.nodes import build_chunks
-from dia.chunking.semantic import replay, windows
+from dia.chunking.semantic import build_windows, replay
 from dia.config import ChunkingConfig
-from dia.pipeline.models import ChunkOutput
+from dia.pipeline.models import ChunkOutput, TextExtractionOutput
 from dia.pipeline.text_reader import TextOutputMissingError, read_text_output
 from dia.pipeline_ledger import LedgerRecord, PipelineLedger, Stage, Status, pending
 from dia.writers import OutputWriter
@@ -36,7 +35,7 @@ from dia.writers import OutputWriter
 logger = logging.getLogger(__name__)
 
 Embedder = Callable[[Sequence[str]], list[list[float]]]
-TextReader = Callable[[str], Any]
+TextReader = Callable[[str], TextExtractionOutput]
 
 
 @dataclass
@@ -89,7 +88,7 @@ def run_chunk_stage(
     config: ChunkingConfig,
     embeddings_model: str,
     code_version: str,
-    read_text: TextReader = read_text_output,
+    read_output: TextReader = read_text_output,
     limit: int | None = None,
     retry_failed: bool = False,
 ) -> ChunkRunSummary:
@@ -106,7 +105,7 @@ def run_chunk_stage(
         config: The chunking settings.
         embeddings_model: The model `embed` uses, recorded in the output's settings hash.
         code_version: The version of this code, recorded with each output and record.
-        read_text: Reads a text output from its `output_location`.
+        read_output: Reads a text output from its `output_location`.
         limit: Attempt at most this many documents, newest first.
         retry_failed: Do documents that failed at their current version again.
 
@@ -115,7 +114,7 @@ def run_chunk_stage(
 
     Raises:
         ValueError: If `limit` is less than 1.
-        Exception: Whatever `embed`, `read_text` (other than a missing output) or the writer
+        Exception: Whatever `embed`, `read_output` (other than a missing output) or the writer
             raises. Documents recorded before the error stay recorded.
     """
     if limit is not None and limit < 1:
@@ -139,18 +138,18 @@ def run_chunk_stage(
             break
         text_record = with_output[key]
         try:
-            text = read_text(text_record.output_location)
+            text_output = read_output(text_record.output_location)
         except TextOutputMissingError:
             logger.warning("no text output for %s at %s", key, text_record.output_location)
             summary.text_missing.append(key)
             continue
-        if text.version != text_record.version:
-            logger.warning("text output of %s is at version %s, not %s", key, text.version, text_record.version)
+        if text_output.version != text_record.version:
+            logger.warning("text output of %s is at version %s, not %s", key, text_output.version, text_record.version)
             summary.text_missing.append(key)
             continue
 
         summary.attempted += 1
-        split = windows(text.text, config)
+        split = build_windows(text_output.text, config)
         try:
             vectors = embed(split.windows) if split.windows else []
         except DocumentEmbeddingError as error:
@@ -159,21 +158,21 @@ def run_chunk_stage(
             ledger.record(
                 [
                     LedgerRecord.failed(
-                        source, Stage.CHUNK, key, text.version, code_version=code_version, reason=f"{error}"
+                        source, Stage.CHUNK, key, text_output.version, code_version=code_version, reason=f"{error}"
                     )
                 ]
             )
             continue
         summary.windows += len(split.windows)
 
-        nodes = build_chunks(text, replay(split, vectors, config))
+        nodes = build_chunks(text_output, replay(split, vectors, config))
         if not nodes:
             logger.warning("no chunks for %s", key)
             summary.failed.append((key, "no chunks"))
             ledger.record(
                 [
                     LedgerRecord.failed(
-                        source, Stage.CHUNK, key, text.version, code_version=code_version, reason="no chunks"
+                        source, Stage.CHUNK, key, text_output.version, code_version=code_version, reason="no chunks"
                     )
                 ]
             )
@@ -182,7 +181,7 @@ def run_chunk_stage(
         output = ChunkOutput(
             key=key,
             source_name=source,
-            version=text.version,
+            version=text_output.version,
             settings=settings,
             code_version=code_version,
             chunked_at=datetime.now(tz=UTC).isoformat(),
@@ -196,7 +195,7 @@ def run_chunk_stage(
                     source,
                     Stage.CHUNK,
                     key,
-                    text.version,
+                    text_output.version,
                     code_version=code_version,
                     output_location=f"{output_root}/{output_key}",
                 )

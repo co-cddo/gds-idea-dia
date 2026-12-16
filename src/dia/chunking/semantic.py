@@ -4,7 +4,7 @@ llama_index's `SemanticSplitterNodeParser` embeds every sentence window in the
 middle of splitting. Here that is cut in two, so the embeddings can come from
 anywhere (on-demand calls, or one Bedrock batch job for many documents):
 
-    windows(text, config)         the text to embed. Local, no network.
+    build_windows(text, config)         the text to embed. Local, no network.
     replay(split, vectors, config)  the chunks, given one vector per window. Local.
 
 It calls the splitter's private `_build_sentence_groups`,
@@ -83,7 +83,7 @@ def _semantic_splitter(config: ChunkingConfig) -> SemanticSplitterNodeParser:
     )
 
 
-def windows(text: str, config: ChunkingConfig) -> WindowedText:
+def build_windows(text: str, config: ChunkingConfig) -> WindowedText:
     """Split `text` into pieces, and each piece into sentence windows.
 
     A window is one sentence plus `semantic_buffer_size` neighbours on each side.
