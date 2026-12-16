@@ -343,8 +343,10 @@ _RETRIEVE_TOOLS = [
     "sr21-bids___retrieve",
     "nao-reports___retrieve",
     "efficiency-reports-26___retrieve",
-    "other-reports___retrieve",
 ]
+
+# The DBR skill deliberately leaves out other-reports; only the default prompt offers it.
+_DEFAULT_ONLY_RETRIEVE_TOOLS = ["other-reports___retrieve"]
 
 
 def test_default_system_prompt_names_no_removed_kb_tool():
@@ -356,7 +358,7 @@ def test_default_system_prompt_names_every_gateway_retrieve_tool():
     """Every knowledge base on the gateway is named in the default prompt."""
     prompt = get_default_system_prompt("Home Office")
 
-    assert [tool for tool in _RETRIEVE_TOOLS if tool not in prompt] == []
+    assert [tool for tool in [*_RETRIEVE_TOOLS, *_DEFAULT_ONLY_RETRIEVE_TOOLS] if tool not in prompt] == []
 
 
 def test_dbr_skill_names_no_removed_kb_tool():
@@ -384,3 +386,8 @@ def test_source_diagnostics_counts_calls_to_every_knowledge_base():
     prompt = get_default_system_prompt("Home Office")
 
     assert "efficiency: X, other: X" in prompt
+
+
+def test_dbr_skill_deliberately_leaves_out_other_reports():
+    """other-reports is offered by the default prompt only; the DBR skill does not use it."""
+    assert "other-reports" not in _DBR_SKILL.read_text()
