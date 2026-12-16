@@ -203,7 +203,7 @@ extractor fix #90 and the text stage, step 10). The chunk stage's first slice is
   `dia agent ask` fails when the agent is built, and `dia agent status` is FAILED overall. **Tested with mocks, and `dia agent status` has been run
   against the real dev gateway and reports `gateway: OK`** (the signing works). No agent question has been
   asked through it yet. Why not `mcp-proxy-for-aws`: every release needs `botocore>=1.41`, but `aioboto3` (the
-  `pipeline` extra) caps it below 1.40.62, and 2.x needs fastmcp 4, which graphrag-lexical-graph does
+  `pipeline` extra, removed in the chunk stage's slice 2, so this cap is gone: re-check) capped it below 1.40.62, and 2.x needs fastmcp 4, which graphrag-lexical-graph does
   not support. Revisit when either moves. Strands starts MCP clients when the `Agent` is built and
   keeps them open (a thread and a session each) until `agent.cleanup()`; nothing calls it, which is
   fine for the one-shot CLI and needs fixing before the agent runs in a long-lived process.

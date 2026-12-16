@@ -42,7 +42,6 @@ dependencies = [
 [project.optional-dependencies]
 # Document pipeline stages (the text stage, chunking, graph extraction, ...). The task image installs only this.
 pipeline = [
-    "aioboto3>=13.0.0",
     "graphrag-lexical-graph>=3.19.1",
     "llama-index-vector-stores-opensearch>=0.6.2",
     "numpy<2",                          # pinned: blis (spacy, via graphrag-lexical-graph) requires numpy<2
