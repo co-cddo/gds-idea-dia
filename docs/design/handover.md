@@ -42,8 +42,7 @@ State when this was written, with `dev` at #88 (the pipeline ledger, step 9). Ch
   data source. A dev KB that reads the GATS bucket (declared, not deployed) is
   cross-account, so the prod bucket's policy must allow the KB role first. Deploying
   creates empty KBs: upload the documents and sidecars, then start an ingestion job
-  per data source. The `dia-kb-arns` secret is not written from CDK and **nothing reads it any more** (the agent
-  gets its KBs from the gateway), so the KB IDs are stack outputs only. Plan:
+  per data source. The agent gets its KBs from the gateway, so the KB IDs are stack outputs only. Plan:
   `docs/knowledge-bases-plan.md`.
   **A source key is permanent.** It sets the KB's name, its index and data source
   names, and the construct IDs. Renaming one replaces the KB, role and data source
@@ -214,7 +213,7 @@ State when this was written, with `dev` at #88 (the pipeline ledger, step 9). Ch
   `taxonomised_contracts`, the workforce data has no pay or diversity columns, and each result is capped.
   `ATHENA_SCHEMA_REFERENCE`, `SQL_HARD_RULES` and the common rules are shared fragments, so every template
   now gets the new text. **The knowledge bases are on the gateway too.** The local `kb_search_*` tools and
-  the agent's use of the `dia-kb-arns` secret are removed; the agent uses `<name>___retrieve`
+  the `dia-kb-arns` secret (its CDK resource too, so the next deploy deletes it) are removed; the agent uses `<name>___retrieve`
   (`gats-business-cases`, `sr25-bids`, `sr21-bids`, `nao-reports`, `efficiency-reports-26`, and the new
   `other-reports`). Each call returns up to 5 passages and there is no `top_k` (it was 10). Not checked:
   that the gateway's knowledge base IDs match the ones in the old secret. The secret itself is still

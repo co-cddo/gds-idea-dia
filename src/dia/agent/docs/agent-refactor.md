@@ -319,7 +319,7 @@ exactly as today; they're expected to follow the same pattern in later, separate
 - **Order:** PR 1 adds the client and the status check, with no behaviour change. PR 2 moves
   Athena: the local tools are deleted, and `athena_schema.py` keeps a short gateway reference plus
   the `GATS_*` blocks that `gats_query` still imports. PR 3 moves the knowledge bases: the local
-  tools and the `kb_arns` setting are deleted. Both rewrite the `default` template and the `dbr`
+  tools, the `kb_arns` setting and the `dia-kb-arns` secret are deleted. Both rewrite the `default` template and the `dbr`
   skill only. The other templates are migrated with the skills work and are broken until then.
 
 ---

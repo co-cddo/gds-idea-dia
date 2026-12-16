@@ -63,9 +63,3 @@ class AppConfig(BaseModel):
     def aoss_endpoint_secret(self) -> str:
         """Secrets Manager name for OpenSearch endpoint."""
         return self.names("aoss-endpoint")
-
-    @computed_field
-    @property
-    def kb_arns(self) -> str:
-        """Secrets Manager name for the Bedrock Knowledge Base ARNs (one secret, one key per KB)."""
-        return self.names("kb-arns")

@@ -8,8 +8,7 @@ file that declares which KBs to deploy.
 
 - One generic, reusable KB template (a CDK construct) with no dia-specific names.
 - One declarations file listing the KBs. Adding a KB means adding one entry.
-- KB IDs available to the agent. The agent no longer reads the `dia-kb-arns` secret: it uses
-  the AgentCore gateway, which holds its own KB IDs. The KB stack outputs the IDs.
+- KB IDs available to the agent. The agent uses the AgentCore gateway, which holds its own KB IDs. The KB stack outputs the IDs.
 - Per-document metadata (`<file>.metadata.json` sidecars) so the agent can filter
   searches.
 - Safe to open-source: no account IDs in code. Bucket owner accounts come from
@@ -48,7 +47,7 @@ Every deployed name goes through `dia.naming.Names` (via `config.names` in CDK):
 | Cross-account | The KB role reads the bucket directly. The data source sets `bucketOwnerAccountId`, and the source bucket policy must allow the KB role. Bedrock can't assume a role for S3, so the pipeline's `assume_role_for_development_account` route doesn't apply to KBs. |
 | Prod | Same sources in both phases. A source's documents are in one of our buckets (a `Bucket` member: it exists in both phases and is named by `Names`), or in an `ExternalBucket` that another team owns. `resolve` says which bucket each phase reads, and whether it is in the production account. A bucket of ours is never cross-account. The GATS bucket is in the prod account, so it's cross-account in dev (the data source gets the prod account as its bucket owner) and same-account in prod. |
 | What deploys | Only the sources returned by `deployed_knowledge_base_sources()`: those whose `knowledge_base.deployed` is `True`. `app.py` passes them to `knowledge_base_specs`. This PR deploys the two DBR KBs. The other six are declared and tested but not deployed. |
-| Secret wiring | Not needed. The agent no longer reads the `dia-kb-arns` secret (it uses the gateway), so nothing needs to write KB IDs into it. The secret is still deployed and can be removed in an infra PR. The KB stack outputs each KB ID. |
+| Secret wiring | Not needed. The agent uses the gateway, so no secret holds the KB IDs. The KB stack outputs each KB ID. |
 | Agent tools | Out of scope. Tools will come from AgentCore Gateway later. |
 
 ## Knowledge bases
@@ -178,4 +177,3 @@ metadata step (pipeline build plan, source protocols and the common metadata mod
 4. Once all eight are deployed, retire the old `AssuranceKB-*` stacks and delete the old vector bucket by hand (it was set to RETAIN).
 5. Move the source buckets we own into this repo (#64).
 6. Deploy the other six KBs, by setting `deployed=True` in their `knowledge_base` block. Check the SR25 and SR21 prefixes first: with none set, the whole bucket is ingested.
-7. Remove the unused `dia-kb-arns` secret (the agent now gets its KBs from the gateway).
