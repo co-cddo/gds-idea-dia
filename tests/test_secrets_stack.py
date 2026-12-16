@@ -1,5 +1,3 @@
-import json
-
 import pytest
 from gds_idea_cdk_constructs import DeploymentEnvironment
 
@@ -13,9 +11,9 @@ from stacks.secrets import SecretsStack
         (DeploymentEnvironment.PRODUCTION, "prod"),
     ],
 )
-def test_creates_four_secrets(synth, environment, phase):
+def test_creates_three_secrets(synth, environment, phase):
     template = synth(SecretsStack, environment)
-    template.resource_count_is("AWS::SecretsManager::Secret", 4)
+    template.resource_count_is("AWS::SecretsManager::Secret", 3)
 
 
 @pytest.mark.parametrize(
