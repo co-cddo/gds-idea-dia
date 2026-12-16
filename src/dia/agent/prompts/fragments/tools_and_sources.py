@@ -17,9 +17,8 @@ COMMON_TOOL_REFERENCE = block(
                 "kb_search_sr21_bids — SR21 spending review bids (historical baseline; NOT in graph)",
                 "kb_search_nao_reports — NAO reports and PAC findings (NOT in graph)",
                 "kb_search_efficiency_reports — interim efficiencies reports per department (SR25 follow-up; efficiency savings focus + SR27 plans; NOT in graph)",
-                "list_athena_tables — discover Athena tables",
-                "get_table_schema — inspect exact table columns before writing SQL (mandatory)",
-                "execute_sql — run Athena SQL (SELECT only)",
+                "<dataset>___read_sql — list a dataset's tables, or describe tables (columns, rules, notes). Call before writing SQL (mandatory)",
+                "<dataset>___run_sql — run read-only Athena SQL on one dataset (datasets: gats-assurance, contracts, gmpp, service-assessments, workforce-commission, digital-performance)",
                 "web_search_gov — search GOV.UK publications",
             ]
         )
@@ -28,7 +27,7 @@ COMMON_TOOL_REFERENCE = block(
     CRITICAL:
     - default_ IS the GraphRAG knowledge graph. Do not be confused by the name.
     - It is your primary and most powerful tool — use it first wherever entity relationships matter.
-    - Always call get_table_schema before writing SQL.
+    - Always call the dataset's `read_sql` tool before writing SQL.
     - Always call wait_after_timeout(seconds=30) before retrying a graph call after a timeout.
     """,
 )
@@ -146,7 +145,7 @@ COMMON_TOOLS_AND_SOURCES = block(
     plans for the upcoming SR27 spending review bids. Pairs naturally with `kb_search_sr25_bids`
     (what was asked for) — this KB shows how the department now plans to deliver savings and
     what it will bid for next. For workforce-efficiency questions, triangulate with the
-    `workforce_commision_26` Athena table (actual headcount / contractor mix / pay).
+    `workforce-commission` dataset (actual headcount and civil servant / contractor mix; it has no pay data).
 
     KB usage rules:
     - Use ONLY AFTER the graph has surfaced specific entities to investigate, unless graph
@@ -157,16 +156,15 @@ COMMON_TOOLS_AND_SOURCES = block(
 
     ### 3. Athena SQL — QUANTITATIVE EVIDENCE
 
-    Always:
-    - call `list_athena_tables` first to discover what exists
-    - call `get_table_schema` before writing SQL — never assume column names
-    - use `TRY_CAST(REPLACE(REPLACE(<col>, ',', ''), '"', '') AS BIGINT)` for spend amounts
-      stored as formatted strings
-    - use LOWER() + LIKE with wildcards for department/text matching, never exact equality
-    - use backticks for hyphenated database/table names
-    - LIMIT 50 unless aggregating
+    Structured data is queried through the gateway's `<dataset>___read_sql` and
+    `<dataset>___run_sql` tools. See `<athena_schema_reference>` for the datasets.
 
-    See `<athena_schema_reference>` for the full table/column reference.
+    Always:
+    - call `<dataset>___read_sql` first, with no arguments to list tables, then with `tables`
+      set to get columns and notes — never assume column names
+    - follow the rules and notes it returns for casting, dates and department names
+    - query one dataset at a time and never join across datasets
+    - aggregate or narrow rather than fetching rows; say so if a result is truncated
 
     ### 4. web_search_gov — GOV.UK PUBLICATIONS
 
@@ -212,21 +210,20 @@ SERVICE_STANDARD_SOURCE = block(
     "service_standard_source",
     """
     SERVICE STANDARD ASSESSMENTS — USER-OUTCOME LENS:
-    Source: "gats-assurance".service_assessments_snapshot20251217 (database name has a hyphen,
-    so wrap in double quotes in SQL).
+    Source: the `service-assessments` dataset (`service-assessments___read_sql`, then
+    `service-assessments___run_sql`).
 
     This is the user-outcome lens that complements the financial (£) and delivery-confidence
-    (GMPP/GATS) lenses. It records GDS Service Standard assessment outcomes — one row per
-    assessment — with: latest_update, service_id, service_name, department,
-    crossgov_departmental, stage (Alpha/Beta/Live), type, assessment_date, outcome (Met/Not Met),
-    points_notmet_1 .. points_notmet_11.
+    (GMPP/GATS) lenses. It records GDS Service Standard assessments — one row per assessment —
+    with the service, its department, the phase assessed, the overall outcome, and the result
+    for each of the 14 Service Standard points. Read the table's notes for its columns.
 
     HOW SERVICE STANDARD LINKS TO OTHER SOURCES — CRITICAL CROSS-LENS:
-    - service_name / service_id -> match against programmes/projects in graph and business
-      case KB results. Use LOWER() / LIKE matching.
-    - department -> match using the same LOWER() / LIKE patterns as other tables.
-    - GMPP `Project Name` -> many GMPP-tracked digital programmes deliver services that
-      appear here. Cross-reference `gmpp_24_25` Project Name against `service_name`.
+    There is no join key between datasets. Query each separately and match the results yourself.
+    - service name -> match against programmes/projects in graph and business case KB results.
+    - department -> match with the department naming the dataset's notes describe.
+    - GMPP project name -> many GMPP-tracked digital programmes deliver services that
+      appear here. Cross-reference the `gmpp` dataset's project names against service names.
     - GATS spend cases -> cases that funded a service build should reconcile with the
       service's stage and outcome.
 

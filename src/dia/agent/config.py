@@ -38,20 +38,6 @@ class Settings(BaseSettings):
     default_persona_first_n_must_be_graph: int = Field(default=0)
     default_persona_min_web_calls: int = Field(default=1)
 
-    # -- Athena - contracts --
-    contracts_db: str = Field(default="assurance_contracts")
-    contracts_table: str = Field(default="extracted_contracts")
-    contracts_workgroup: str = Field(default="assurance-contracts")
-
-    # -- Athena - GATS spend controls --
-    gats_db: str = Field(default="gats-assurance-ai")
-    gats_workgroup: str = Field(default="athena-gats-snapshot-schema-in-code-dev-wg-cleaned-v2")
-    gats_output: str = Field(default="s3://performanceandassuranceat-athenaresultsbucket87993-6swdwdgurxgq/athena/dev/")
-
-    # -- Athena — GATS Service Standard assessments --
-    gats_service_db: str = Field(default="gats-assurance")
-    gats_service_table: str = Field(default="service_assessments_snapshot20251217")
-
     # -- Secrets Manager (currently hardcoded for local runs. To update when agent is deployed) --
     tavily_secret_name: str = Field(default="dia-tavily-dev")
     kb_arns_secret_name: str = Field(default="dia-kb-arns-dev")
@@ -61,6 +47,9 @@ class Settings(BaseSettings):
     # -- Neptune endpoint override (env var NEPTUNE_ENDPOINT) --
     # When set, replaces the endpoint from Secrets Manager, e.g. to point at a temporary cluster.
     neptune_endpoint_override: str | None = Field(default=None, validation_alias="NEPTUNE_ENDPOINT")
+
+    # -- AgentCore Gateway (its URL is read from SSM) --
+    gateway_name: str = Field(default="gds-idea-mcp")
 
     # -- MCP server defaults --
     mcp_port: int = Field(default=8000)

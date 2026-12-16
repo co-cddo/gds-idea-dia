@@ -11,13 +11,16 @@ facts that are not obvious from the code.
 
 ## 1. Where things stand
 
-State on 14 December 2026, with `dev` at #94 (the text stage and `dia pipeline text`, step 10). Open:
-#90 (the extractor fix) and #93 (the deletions of the first-build text pipeline). Check `gh pr list` and
-`git log origin/dev` before relying on it.
+State on 16 December 2026, with `dev` at #90 (the extractor fix, on top of the text stage and
+`dia pipeline text`, step 10). Open: #93 (the deletions of the first-build text pipeline). Check
+`gh pr list` and `git log origin/dev` before relying on it.
 
 **Built, and run for real in dev**
 
-- **Remote running.** `dia pipeline preflight --remote` starts a task on the shared
+- **Remote running.** (`--remote` runs the *deployed* image, not your working tree: a new command only
+  works with `--remote` after it is merged to `dev` and CI has deployed it. Seen when
+  `dia pipeline text --remote` ran before its PR was merged: the task stopped with "No such command".)
+  `dia pipeline preflight --remote` starts a task on the shared
   ECS cluster, follows its logs, and exits with the task's exit code. `dia pipeline
   tasks` (with `--mine`), `tasks logs <id> [--follow]` and `tasks stop <id>` work
   against real ECS. All six preflight checks pass in a task, including Neptune.
@@ -188,6 +191,34 @@ State on 14 December 2026, with `dev` at #94 (the text stage and `dia pipeline t
   **Run in dev:** a local text run on 4 December 2026 found 5,888 done text records, the number of
   documents in the map, so the import has been written. Not checked: the other stages' records.
 
+- **The agent's gateway client (`dia.agent.gateway`).** The agent now gets the tools of the AgentCore
+  gateway (`gds-idea-mcp`, repo `gds-idea-agentcore-gateway`) as well as its local ones: `make_agent`
+  passes both MCP clients. The gateway only accepts SigV4-signed requests, so `SigV4HttpxAuth` signs
+  each request with botocore (service `bedrock-agentcore`, credentials read fresh each time) and
+  `gateway_transport` plugs it into the MCP SDK. The URL is read once from SSM
+  (`/gds-idea/gateways/<name>/url`), inside Strands' background loop. Redirects are not followed, because
+  httpx does not sign a redirected request again. `dia agent status` has a `gateway` line, `OK` or `FAILED` (no tool
+  list): it fails if the gateway lists no tools or a tool name is over Bedrock's 64 characters, and it runs
+  whether or not the tunnel is up. **The gateway is required:** if it cannot be reached or signed for,
+  `dia agent ask` fails when the agent is built, and `dia agent status` is FAILED overall. **Tested with mocks, and `dia agent status` has been run
+  against the real dev gateway and reports `gateway: OK`** (the signing works). No agent question has been
+  asked through it yet. Why not `mcp-proxy-for-aws`: every release needs `botocore>=1.41`, but `aioboto3` (the
+  `pipeline` extra) caps it below 1.40.62, and 2.x needs fastmcp 4, which graphrag-lexical-graph does
+  not support. Revisit when either moves. Strands starts MCP clients when the `Agent` is built and
+  keeps them open (a thread and a session each) until `agent.cleanup()`; nothing calls it, which is
+  fine for the one-shot CLI and needs fixing before the agent runs in a long-lived process.
+  **Athena is on the gateway.** The local Athena tools, their settings and `awswrangler` are removed.
+  The agent now uses `<dataset>___read_sql` then `<dataset>___run_sql` for `gats-assurance`, `contracts`,
+  `gmpp`, `service-assessments`, `workforce-commission` and `digital-performance`. The default prompt and
+  the DBR skill tell it to read a dataset's notes first and no longer name tables or columns, so the
+  gateway's notes are the one place they live. Differences from the old tools: contracts come from
+  `taxonomised_contracts`, the workforce data has no pay or diversity columns, and each result is capped.
+  `ATHENA_SCHEMA_REFERENCE`, `SQL_HARD_RULES` and the common rules are shared fragments, so every template
+  now gets the new text. **Not yet moved:** the other templates' own SQL sections
+  (`*_athena_queries`, `GATS_*`, `templates/dbr.py`) still name the old tools and tables and are broken
+  until they move to skills. **Still local:** graph search (`default_`), `wait_after_timeout`,
+  `web_search_gov` and the `kb_search_*` tools (next PR).
+
 **Agreed, not built**
 
 - **Two pipes, kept separate.** *Graph*: our extraction into Neptune and OpenSearch.
@@ -224,7 +255,7 @@ State on 14 December 2026, with `dev` at #94 (the text stage and `dia pipeline t
   The task image imports the new modules (`TASK_MODULES`, including `dia.extractors`, which proves
   `pdfplumber` and `python-docx` are in the image).
 
-- **Extractors: text and tables once, in reading order (#90, open: merge it before the first `--remote` run).** The PDF extractor
+- **Extractors: text and tables once, in reading order (#90).** The PDF extractor
   wrote each table as markdown and then the page text, which already holds the table's text, so every
   table appeared twice. A pasted screenshot's window frame was also read as a table. Word wrote all
   paragraphs, then all tables, and repeated a merged cell once per column it spans. Now:
@@ -266,14 +297,10 @@ what is left. In order:
 
 ### 2.1 Land the open PRs
 
-1. **#90, the extractor fix. Merge it before the first `--remote` run.** The ledger does not redo a
-   document when the extractor improves, so outputs made before it would keep the repeated table text.
-   It targets `dev` and already has `dev` merged in.
-2. **#93, the deletions.** It is stacked on #90's branch, so when #90 is squash-merged, change #93's base
-   to `dev` and merge `dev` into it, or it shows #90's commits again. It is not needed for the trial. To
-   check it is complete, this should print nothing:
+1. **#93, the deletions.** It is not needed for the trial. To check it is complete, this should print
+   nothing:
    `grep -rnE "dia\.(ledger|metadata|filters|types)\b|sources\.(known|protocol|s3)|TextExtractionConfig|TextExtractionRunner|DocumentReference|extract-text" src tests scripts stacks task README.md`.
-3. If the AI reviewer should look again at a PR after a push, remove and re-add the `ai-review` label.
+2. If the AI reviewer should look again at a PR after a push, remove and re-add the `ai-review` label.
 
 ### 2.2 Choose the trial's documents
 
@@ -289,7 +316,8 @@ Recommendation: 1 for the first run, then 2 for the trial the agent is asked abo
 
 ### 2.3 The trial as a task, in dev
 
-After #90 is merged and CI has deployed the image:
+After CI has deployed the image from `dev` with #90 in it (the deploy run of #90 failed on 16 December
+because two deploys overlapped on the bastion stack; check the latest `dev` deploy succeeded, or re-run it):
 1. `uv run dia pipeline preflight --remote` (all checks, including the ledger table and the source).
 2. `uv run dia pipeline text --remote --limit 10`. With a limit in dev it does not ask. Follow the logs
    (`dia pipeline tasks logs <id> --follow`). Expect exit 0, 10 new outputs in the text-extracted
@@ -411,7 +439,8 @@ import has been run in dev), 110 with no label, 0 labels that do not parse, and 
 took about 40 seconds. Forty documents took about 15 seconds more: about 0.4 s each (about 0.5 s of CPU, on a
 12-core laptop with 4 threads), so about 45 minutes for the 6,300 to do. Not yet timed on a task. Two things
 it showed: the newest label dates are in the future (section 2.2), and the extractors wrote table text twice
-and read a screenshot's window frame as a table (#90).
+and read a screenshot's window frame as a table (fixed in #90). The ledger does not redo outputs when the code
+changes, so any output made before #90 stays as it was.
 
 **Decided**
 - No `skipped` ledger status: unsupported types are counted and not recorded. A label that is missing or does
@@ -528,10 +557,10 @@ and read a screenshot's window frame as a table (#90).
 
 ## 3. Open PRs, branches and issues
 
-**Open PRs.** #90 (extractors: each table once, in reading order; targets `dev`), #93 (removes the first-build
-text pipeline; stacked on #90's branch), and #53 (the chunking draft, below). Merged for step 10: #91 (reading
-a source) and #94 (the text stage and `dia pipeline text`; it replaces #92 and #89, which were merged into the
-stack branches by mistake and reverted).
+**Open PRs.** #93 (removes the first-build text pipeline) and #53 (the chunking draft, below). Merged for
+step 10: #91 (reading a source), #94 (the text stage and `dia pipeline text`; it replaces #92 and #89, which
+were merged into the stack branches by mistake and reverted) and #90 (extractors: each table once, in reading
+order).
 
 
 **Empty source buckets.** The four sources that were dev-account buckets (SR25, SR21,

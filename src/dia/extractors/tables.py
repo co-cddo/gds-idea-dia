@@ -6,7 +6,8 @@ from typing import Any
 
 # A PDF "table" is whatever pdfplumber finds a grid of lines or boxes in. A pasted screenshot's window frame
 # is one, and it is mostly empty. A table needs at least this many rows and columns, and this share of its
-# cells filled (after empty rows and columns are removed), to be kept as a table.
+# cells filled (after empty rows and columns are removed), to be kept as a table. These are tuned on the
+# 14 trial PDFs, not on a wide sample, so expect to revisit them (see the handover).
 MIN_ROWS = 2
 MIN_COLUMNS = 2
 MIN_FILLED_SHARE = 0.25
@@ -29,10 +30,12 @@ def tidy(rows: Iterable[Sequence[Any]]) -> list[list[str]]:
         A rectangular list of lists of text. Empty if the table has no text at all.
     """
     cleaned = [[clean_cell(cell) for cell in row] for row in rows]
-    width = max((len(row) for row in cleaned), default=0)
-    cleaned = [row + [""] * (width - len(row)) for row in cleaned if any(row)]
-    keep = [column for column in range(width) if any(row[column] for row in cleaned)]
-    return [[row[column] for column in keep] for row in cleaned]
+    non_empty_rows = [row for row in cleaned if any(row)]
+    width = max((len(row) for row in non_empty_rows), default=0)
+    padded_rows = [row + [""] * (width - len(row)) for row in non_empty_rows]
+    # zip(*rows) turns the rows into columns, so a column with no text is one `any` call away.
+    kept_columns = [index for index, column in enumerate(zip(*padded_rows)) if any(column)]
+    return [[row[index] for index in kept_columns] for row in padded_rows]
 
 
 def looks_like_table(rows: list[list[str]]) -> bool:
