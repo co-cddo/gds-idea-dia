@@ -4,7 +4,7 @@ from dataclasses import asdict
 
 import pytest
 
-from dia.pipeline.models import TextExtractionOutput
+from dia.pipeline.models import ChunkOutput, TextExtractionOutput
 
 
 def test_creates_with_all_fields():
@@ -84,3 +84,19 @@ def test_empty_metadata_dict_allowed():
     )
 
     assert output.metadata == {}
+
+
+def test_chunk_output_is_a_frozen_plain_record():
+    output = ChunkOutput(
+        key="files/a.pdf",
+        source_name="source",
+        version="v1",
+        settings="1a2b3c4d",
+        code_version="0.1.18",
+        chunked_at="2026-12-16T10:00:00+00:00",
+        chunks=[{"id_": "aws::1:2:3", "text": "Hello."}],
+    )
+
+    assert asdict(output)["chunks"] == [{"id_": "aws::1:2:3", "text": "Hello."}]
+    with pytest.raises(AttributeError):
+        output.settings = "other"

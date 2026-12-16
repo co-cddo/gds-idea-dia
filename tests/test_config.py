@@ -141,3 +141,26 @@ def test_text_extraction_config_is_frozen():
     config = TextExtractionConfig()
     with pytest.raises(ValidationError):
         config.batch_size = 50
+
+
+class TestChunkingFingerprint:
+    MODEL = "amazon.titan-embed-text-v2:0"
+
+    def test_same_settings_give_the_same_fingerprint(self):
+        assert ChunkingConfig().fingerprint(self.MODEL) == ChunkingConfig().fingerprint(self.MODEL)
+        assert len(ChunkingConfig().fingerprint(self.MODEL)) == 8
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"sentence_chunk_size": 4000},
+            {"sentence_chunk_overlap": 50},
+            {"semantic_buffer_size": 2},
+            {"semantic_breakpoint_threshold": 90},
+        ],
+    )
+    def test_any_setting_changes_the_fingerprint(self, change):
+        assert ChunkingConfig(**change).fingerprint(self.MODEL) != ChunkingConfig().fingerprint(self.MODEL)
+
+    def test_the_embeddings_model_changes_the_fingerprint(self):
+        assert ChunkingConfig().fingerprint(self.MODEL) != ChunkingConfig().fingerprint("cohere.embed-v4:0")
