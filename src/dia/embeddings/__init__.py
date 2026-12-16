@@ -10,8 +10,8 @@ Contract for anything added under this module:
     "generically reusable".
   - Public functions/classes take plain parameters (region, role_arn,
     bucket, model_id, ...), never dia's config objects (ExtractionConfig,
-    ChunkingConfig) directly. dia.pipeline.chunking is the adapter layer
-    that translates our config into these plain parameters.
+    ChunkingConfig) directly. The chunk stage (dia.pipeline.chunk_stage) is the adapter
+    layer that translates our config into these plain parameters.
 
 See docs/adr/0001-lower-level-graphrag-toolkit-usage.md and issue #52 for
 the background on why this module exists.

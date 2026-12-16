@@ -116,7 +116,7 @@ def test_a_local_run_chunks_and_writes_only_under_output(local_text, chunk_ledge
     out = _plain(result.output)
     assert re.search(r"attempted:\s+1", out)
     assert re.search(r"sentence windows embedded:\s+12", out)
-    assert "Text:      ./output/text-extracted/" in out
+    assert "Text:      output/text-extracted/gats_business_cases/" in out
 
 
 def test_the_ledger_is_opened_for_a_local_run_of_the_chunk_stage(local_text, chunk_ledger):

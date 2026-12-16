@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
 
@@ -22,6 +23,17 @@ if TYPE_CHECKING:
     from dia.sources.models import ResolvedLocation
     from dia.sources.sidecar_plan import SidecarPlan
     from dia.writers import OutputWriter
+
+LOCAL_TEXT_OUTPUT = "output/text-extracted"
+LOCAL_CHUNK_OUTPUT = "output/chunks"
+
+
+class TextInput(StrEnum):
+    """Where `dia pipeline chunk` reads the text stage's records and outputs."""
+
+    S3 = "s3"
+    LOCAL = "local"
+
 
 app = typer.Typer(
     name="dia",
@@ -609,7 +621,7 @@ def _text_outputs(name_of: Names, in_task: bool, ignore_ledger: bool) -> tuple[O
         bucket = name_of(Bucket.TEXT_EXTRACTED)
         writer = S3OutputWriter(bucket, boto3.client("s3", region_name=REGION))
         return writer, f"s3://{bucket}", f"{name_of('pipeline-ledger')} (the real table)"
-    output_root = "output/text-extracted"
+    output_root = LOCAL_TEXT_OUTPUT
     return (
         LocalOutputWriter(output_root),
         output_root,
@@ -701,13 +713,13 @@ def chunk(
         ),
     ],
     input_from: Annotated[
-        str,
+        TextInput,
         typer.Option(
             "--input",
             help="Where the text comes from: 's3' (the real text records and outputs, read only) or 'local' "
             "(what a local `dia pipeline text` run left in ./output/).",
         ),
-    ] = "s3",
+    ] = TextInput.S3,
     ignore_ledger: Annotated[
         bool, typer.Option("--ignore-ledger", help="Start from an empty ledger, so every document is to do.")
     ] = False,
@@ -722,21 +734,18 @@ def chunk(
     """
     from dia.preflight import running_in_ecs_task
 
-    if input_from not in ("s3", "local"):
-        raise typer.BadParameter("must be 's3' or 'local'.", param_hint="--input")
     if running_in_ecs_task():
         raise typer.BadParameter("this command only runs on a laptop for now.")
     _run_chunk_here(limit, input_from, ignore_ledger, retry_failed)
 
 
-def _run_chunk_here(limit: int, input_from: str, ignore_ledger: bool, retry_failed: bool) -> None:
+def _run_chunk_here(limit: int, input_from: TextInput, ignore_ledger: bool, retry_failed: bool) -> None:
     """Run the chunk stage in this process, writing only to ./output/."""
     import boto3
-    from botocore.config import Config
     from botocore.exceptions import BotoCoreError, ClientError
 
     from dia import __version__
-    from dia.chunking.embedder import CONCURRENCY, TitanEmbedder
+    from dia.chunking.embedder import TitanEmbedder, bedrock_client_config
     from dia.cli_helpers import detect_environment
     from dia.config import ExtractionConfig
     from dia.naming import REGION, Bucket, Names
@@ -750,9 +759,9 @@ def _run_chunk_here(limit: int, input_from: str, ignore_ledger: bool, retry_fail
     name_of = Names(detect_environment())
     chunking = SOURCES[SOURCE_NAME].document_type.chunking
     embeddings_model = ExtractionConfig().embeddings_model
-    output_root = "output/chunks"
+    output_root = LOCAL_CHUNK_OUTPUT
 
-    text_where = f"s3://{name_of(Bucket.TEXT_EXTRACTED)}/" if input_from == "s3" else "./output/text-extracted/"
+    text_where = f"s3://{name_of(Bucket.TEXT_EXTRACTED)}/" if input_from is TextInput.S3 else f"{LOCAL_TEXT_OUTPUT}/"
     typer.echo(f"Text:      {text_where}{SOURCE_NAME}/")
     typer.echo("Ledger:    a copy in ./output/ledger/" + (" (empty)" if ignore_ledger else ""))
     typer.echo(f"Output:    {output_root}/{SOURCE_NAME}/")
@@ -761,16 +770,8 @@ def _run_chunk_here(limit: int, input_from: str, ignore_ledger: bool, retry_fail
 
     try:
         s3 = boto3.client("s3", region_name=REGION)
-        bedrock = boto3.client(
-            "bedrock-runtime",
-            region_name=REGION,
-            config=Config(
-                retries={"max_attempts": 8, "mode": "adaptive"},
-                max_pool_connections=CONCURRENCY * 2,
-                read_timeout=120,
-            ),
-        )
-        if input_from == "s3":
+        bedrock = boto3.client("bedrock-runtime", region_name=REGION, config=bedrock_client_config())
+        if input_from is TextInput.S3:
             text_records = DynamoLedger.from_names(name_of).records(SOURCE_NAME, Stage.TEXT)
         else:
             text_records = LocalLedger(LOCAL_LEDGER_DIRECTORY).records(SOURCE_NAME, Stage.TEXT)
@@ -790,7 +791,7 @@ def _run_chunk_here(limit: int, input_from: str, ignore_ledger: bool, retry_fail
             config=chunking,
             embeddings_model=embeddings_model,
             code_version=__version__,
-            read_text=lambda location: read_text_output(location, s3),
+            read_output=lambda location: read_text_output(location, s3),
             limit=limit,
             retry_failed=retry_failed,
         )

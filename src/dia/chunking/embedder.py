@@ -6,11 +6,25 @@ from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+from botocore.config import Config
 from botocore.exceptions import ClientError
 
 logger = logging.getLogger(__name__)
 
+# First guesses, not tuned on real runs: Titan calls in flight at once, and botocore's retry and
+# timeout settings for the client the CLI builds (see `bedrock_client_config`).
 CONCURRENCY = 8
+MAX_ATTEMPTS = 8
+READ_TIMEOUT_SECONDS = 120
+
+
+def bedrock_client_config() -> Config:
+    """The botocore config for the `bedrock-runtime` client given to `TitanEmbedder`."""
+    return Config(
+        retries={"max_attempts": MAX_ATTEMPTS, "mode": "adaptive"},
+        max_pool_connections=CONCURRENCY * 2,
+        read_timeout=READ_TIMEOUT_SECONDS,
+    )
 
 
 class DocumentEmbeddingError(Exception):
