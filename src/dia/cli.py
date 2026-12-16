@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from gds_idea_cdk_constructs import DeploymentEnvironment
 
     from dia.naming import Names
+    from dia.pipeline.chunk_stage import ChunkRunSummary
     from dia.pipeline.text_stage import TextRunSummary
     from dia.pipeline_ledger import LedgerRecord
     from dia.sources.models import ResolvedLocation
@@ -810,6 +811,146 @@ def _run_text_here(
 
     typer.echo("")
     _print_text_summary(summary)
+
+
+@pipeline_app.command("chunk")
+def chunk(
+    limit: Annotated[
+        int,
+        typer.Option(
+            "--limit", min=1, help="Chunk at most N documents, the newest first. Required: embedding is slow."
+        ),
+    ],
+    input_from: Annotated[
+        str,
+        typer.Option(
+            "--input",
+            help="Where the text comes from: 's3' (the real text records and outputs, read only) or 'local' "
+            "(what a local `dia pipeline text` run left in ./output/).",
+        ),
+    ] = "s3",
+    ignore_ledger: Annotated[
+        bool, typer.Option("--ignore-ledger", help="Start from an empty ledger, so every document is to do.")
+    ] = False,
+    retry_failed: Annotated[
+        bool, typer.Option("--retry-failed", help="Do documents that failed at their current version again.")
+    ] = False,
+) -> None:
+    """Split the text of the GATS documents into chunks, as the second graph stage.
+
+    A local run only: it reads the text stage's output, embeds the sentence windows with on-demand
+    Bedrock calls, and writes only to ./output/chunks/, with a copy of the ledger.
+    """
+    from dia.preflight import running_in_ecs_task
+
+    if input_from not in ("s3", "local"):
+        raise typer.BadParameter("must be 's3' or 'local'.", param_hint="--input")
+    if running_in_ecs_task():
+        raise typer.BadParameter("this command only runs on a laptop for now.")
+    _run_chunk_here(limit, input_from, ignore_ledger, retry_failed)
+
+
+def _run_chunk_here(limit: int, input_from: str, ignore_ledger: bool, retry_failed: bool) -> None:
+    """Run the chunk stage in this process, writing only to ./output/."""
+    import boto3
+    from botocore.config import Config
+    from botocore.exceptions import BotoCoreError, ClientError
+
+    from dia import __version__
+    from dia.chunking.embedder import CONCURRENCY, TitanEmbedder
+    from dia.cli_helpers import detect_environment
+    from dia.config import ExtractionConfig
+    from dia.naming import REGION, Bucket, Names
+    from dia.pipeline.chunk_stage import run_chunk_stage
+    from dia.pipeline.text_reader import read_text_output
+    from dia.pipeline_ledger import LOCAL_LEDGER_DIRECTORY, DynamoLedger, LocalLedger, open_ledger
+    from dia.sources.definitions import SOURCES
+    from dia.sources.gats_sidecars import SOURCE_NAME
+    from dia.writers import LocalOutputWriter
+
+    name_of = Names(detect_environment())
+    chunking = SOURCES[SOURCE_NAME].document_type.chunking
+    embeddings_model = ExtractionConfig().embeddings_model
+    output_root = "output/chunks"
+
+    text_where = f"s3://{name_of(Bucket.TEXT_EXTRACTED)}/" if input_from == "s3" else "./output/text-extracted/"
+    typer.echo(f"Text:      {text_where}{SOURCE_NAME}/")
+    typer.echo("Ledger:    a copy in ./output/ledger/" + (" (empty)" if ignore_ledger else ""))
+    typer.echo(f"Output:    {output_root}/{SOURCE_NAME}/")
+    splitting = "on" if chunking.use_semantic_splitting else "off"
+    typer.echo(f"Embedding: {embeddings_model} (on-demand calls), semantic splitting {splitting}")
+
+    try:
+        s3 = boto3.client("s3", region_name=REGION)
+        bedrock = boto3.client(
+            "bedrock-runtime",
+            region_name=REGION,
+            config=Config(
+                retries={"max_attempts": 8, "mode": "adaptive"},
+                max_pool_connections=CONCURRENCY * 2,
+                read_timeout=120,
+            ),
+        )
+        if input_from == "s3":
+            text_records = DynamoLedger.from_names(name_of).records(SOURCE_NAME, Stage.TEXT)
+        else:
+            text_records = LocalLedger(LOCAL_LEDGER_DIRECTORY).records(SOURCE_NAME, Stage.TEXT)
+        ledger = open_ledger(SOURCE_NAME, Stage.CHUNK, names=name_of, remote=False, ignore_ledger=ignore_ledger)
+    except (ClientError, BotoCoreError) as e:
+        typer.echo(f"Error: could not start the run: {e}")
+        raise typer.Exit(code=1) from None
+
+    try:
+        summary = run_chunk_stage(
+            source=SOURCE_NAME,
+            text_records=text_records,
+            ledger=ledger,
+            writer=LocalOutputWriter(output_root),
+            output_root=output_root,
+            embed=TitanEmbedder(bedrock, model_id=embeddings_model),
+            config=chunking,
+            embeddings_model=embeddings_model,
+            code_version=__version__,
+            read_text=lambda location: read_text_output(location, s3),
+            limit=limit,
+            retry_failed=retry_failed,
+        )
+    except (ClientError, BotoCoreError, OSError) as e:
+        typer.echo(f"Error: {e}")
+        typer.echo("The run stopped. Documents recorded before the error stay recorded.")
+        raise typer.Exit(code=1) from None
+
+    typer.echo("")
+    _print_chunk_summary(summary)
+
+
+def _print_chunk_summary(summary: ChunkRunSummary) -> None:
+    """Print what a chunk run did."""
+    typer.echo("Documents")
+    for label, value in (
+        ("done by the text stage", summary.text_done),
+        ("no text output (legacy import)", summary.no_text_output),
+        ("already chunked", summary.already_done),
+    ):
+        typer.echo(_format_summary_line(label, value))
+    typer.echo("\nThis run")
+    for label, value in (
+        ("attempted", summary.attempted),
+        ("done", summary.done),
+        ("failed", len(summary.failed)),
+        ("text output missing (left for later)", len(summary.text_missing)),
+        ("sentence windows embedded", summary.windows),
+        ("chunks written", summary.chunks),
+    ):
+        typer.echo(_format_summary_line(label, value))
+    if summary.failed:
+        typer.echo("\nFailed (skipped until the document changes or --retry-failed):")
+        for key, reason in summary.failed[:10]:
+            typer.echo(f"  {key}: {reason}")
+    if summary.text_missing:
+        typer.echo("\nText output missing or at another version (run `dia pipeline text` again):")
+        for key in summary.text_missing[:10]:
+            typer.echo(f"  {key}")
 
 
 def _format_summary_line(label: str, value: object) -> str:
