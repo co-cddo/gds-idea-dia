@@ -9,8 +9,13 @@ from aws_cdk import aws_s3 as s3
 from constructs import Construct
 
 from config import AppConfig
+from dia.config import ExtractionConfig
 from dia.naming import Bucket, Names
-from stacks.shared.iam import permissions_boundary
+from stacks.shared.iam import foundation_model_arn, permissions_boundary
+
+# The models batch inference jobs may invoke: the chunk stage embeds with this one. The stages that
+# batch LLM calls add theirs, as inference profile and foundation model ARNs, when they are built.
+BATCH_MODEL_IDS: tuple[str, ...] = (ExtractionConfig().embeddings_model,)
 
 
 class StorageStack(cdk.Stack):
@@ -19,6 +24,7 @@ class StorageStack(cdk.Stack):
     Resources:
         S3 Buckets:
             - text-extracted: Extracted text JSON (staging area between text and graph extraction)
+            - chunks: One JSON per document of its chunks (output of the chunk stage)
             - graph-raw: Raw graph extraction JSON output
             - graph-validated: Normalised/validated output ready for Neptune/AOSS
             - batch: Bedrock batch inference working area (transient)
@@ -34,15 +40,16 @@ class StorageStack(cdk.Stack):
               document (partition key `source#stage`, sort key `document_key#version`)
         IAM:
             - batch-inference role: assumed by Bedrock Batch Inference jobs, scoped to the batch
-              bucket (S3 read/write) plus bedrock:InvokeModel (required by the Bedrock batch
-              inference service role itself to execute model invocations; resource is "*" since
-              cross-region inference profiles fan out to per-region foundation-model ARNs)
+              bucket (S3 read/write) plus bedrock:InvokeModel on the models in `BATCH_MODEL_IDS`
+              (required by the Bedrock batch inference service role itself to execute model
+              invocations)
     """
 
     def __init__(self, scope: Construct, construct_id: str, *, config: AppConfig, **kwargs) -> None:
         super().__init__(scope, construct_id, **kwargs)
 
         self.text_extracted_bucket = self._data_bucket("TextExtracted", config.names, Bucket.TEXT_EXTRACTED)
+        self.chunks_bucket = self._data_bucket("Chunks", config.names, Bucket.CHUNKS)
         self.graph_raw_bucket = self._data_bucket("GraphRaw", config.names, Bucket.GRAPH_RAW)
         self.graph_validated_bucket = self._data_bucket("GraphValidated", config.names, Bucket.GRAPH_VALIDATED)
 
@@ -119,9 +126,9 @@ class StorageStack(cdk.Stack):
         self.batch_bucket.grant_read_write(self.batch_inference_role)
         self.batch_inference_role.add_to_policy(
             iam.PolicyStatement(
-                sid="BatchInference",
+                sid="InvokeBatchModels",
                 actions=["bedrock:InvokeModel"],
-                resources=["*"],
+                resources=[foundation_model_arn(config.region, model_id) for model_id in BATCH_MODEL_IDS],
             )
         )
 

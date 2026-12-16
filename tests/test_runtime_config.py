@@ -22,6 +22,7 @@ VALID = {
     "subnet_ids": ["subnet-1", "subnet-2"],
     "security_group_id": "sg-123",
     "log_group": "/dia/task-dev",
+    "batch_role_arn": "arn:aws:iam::992382722318:role/dia-batch-inference-dev",
     "cross_account_role_arn": "arn:aws:iam::588077357019:role/some-cross-account-role",
 }
 

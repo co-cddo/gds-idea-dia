@@ -31,6 +31,7 @@ CONFIG = RuntimeConfig(
     subnet_ids=["subnet-1", "subnet-2"],
     security_group_id="sg-123",
     log_group="/dia-task-dev",
+    batch_role_arn="arn:aws:iam::000000000000:role/fake-batch-role",
 )
 
 TASK_ARN = "arn:aws:ecs:eu-west-2:992382722318:task/shared-cluster/abc123"

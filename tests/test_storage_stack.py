@@ -12,9 +12,9 @@ from stacks.storage import StorageStack
         (DeploymentEnvironment.PRODUCTION, "prod"),
     ],
 )
-def test_creates_ten_buckets(synth, environment, phase):
+def test_creates_eleven_buckets(synth, environment, phase):
     template = synth(StorageStack, environment)
-    template.resource_count_is("AWS::S3::Bucket", 10)
+    template.resource_count_is("AWS::S3::Bucket", 11)
 
 
 @pytest.mark.parametrize(
@@ -49,6 +49,7 @@ def test_bucket_names_follow_pattern(synth, environment, phase):
     "environment,phase,purpose",
     [
         (DeploymentEnvironment.DEVELOPMENT, "dev", "text-extracted"),
+        (DeploymentEnvironment.DEVELOPMENT, "dev", "chunks"),
         (DeploymentEnvironment.DEVELOPMENT, "dev", "graph-raw"),
         (DeploymentEnvironment.DEVELOPMENT, "dev", "graph-validated"),
         (DeploymentEnvironment.DEVELOPMENT, "dev", "batch"),
@@ -59,6 +60,7 @@ def test_bucket_names_follow_pattern(synth, environment, phase):
         (DeploymentEnvironment.DEVELOPMENT, "dev", "nao-reports"),
         (DeploymentEnvironment.DEVELOPMENT, "dev", "reports"),
         (DeploymentEnvironment.PRODUCTION, "prod", "text-extracted"),
+        (DeploymentEnvironment.PRODUCTION, "prod", "chunks"),
         (DeploymentEnvironment.PRODUCTION, "prod", "graph-raw"),
         (DeploymentEnvironment.PRODUCTION, "prod", "graph-validated"),
         (DeploymentEnvironment.PRODUCTION, "prod", "batch"),
@@ -93,6 +95,7 @@ def test_batch_bucket_has_lifecycle_rule(synth):
     "purpose",
     [
         "text-extracted",
+        "chunks",
         "graph-raw",
         "graph-validated",
         "agent-reports",
@@ -297,7 +300,7 @@ def test_batch_inference_role_grants_access_to_batch_bucket(synth):
     assert resources[1] == {"Fn::Join": ["", [{"Fn::GetAtt": [batch_bucket_id, "Arn"]}, "/*"]]}
 
 
-def test_batch_inference_role_can_invoke_model(synth):
+def test_batch_inference_role_can_only_invoke_the_embedding_model(synth):
     template = synth(StorageStack)
 
     policies = template.find_resources("AWS::IAM::Policy")
@@ -305,10 +308,29 @@ def test_batch_inference_role_can_invoke_model(synth):
         p for p in policies.values() if p["Properties"]["PolicyName"].startswith("BatchInferenceRoleDefaultPolicy")
     ]
     statements = policy["Properties"]["PolicyDocument"]["Statement"]
-    (statement,) = [s for s in statements if s.get("Action") in ("bedrock:InvokeModel", ["bedrock:InvokeModel"])]
+    (statement,) = [s for s in statements if s.get("Sid") == "InvokeBatchModels"]
 
     assert statement["Effect"] == "Allow"
-    assert statement["Resource"] == "*"
+    assert statement["Action"] == "bedrock:InvokeModel"
+    assert statement["Resource"] == "arn:aws:bedrock:eu-west-2::foundation-model/amazon.titan-embed-text-v2:0"
+
+
+@pytest.mark.parametrize(
+    "environment,phase",
+    [
+        (DeploymentEnvironment.DEVELOPMENT, "dev"),
+        (DeploymentEnvironment.PRODUCTION, "prod"),
+    ],
+)
+def test_chunks_bucket_is_kept_when_the_stack_goes(synth, environment, phase):
+    template = synth(StorageStack, environment)
+
+    (bucket,) = template.find_resources(
+        "AWS::S3::Bucket", {"Properties": {"BucketName": f"gds-idea-dia-chunks-{phase}"}}
+    ).values()
+
+    assert bucket["DeletionPolicy"] == "Retain"
+    assert bucket["UpdateReplacePolicy"] == "Retain"
 
 
 def test_outputs_batch_inference_role_arn(synth):

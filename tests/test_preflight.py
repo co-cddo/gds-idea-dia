@@ -13,6 +13,7 @@ from dia.preflight import (
     PREFLIGHT_BUCKETS,
     CheckResult,
     Status,
+    check_bedrock_batch,
     check_buckets,
     check_identity,
     check_ledger_table,
@@ -38,6 +39,7 @@ CONFIG = RuntimeConfig(
     subnet_ids=["subnet-1"],
     security_group_id="sg-123",
     log_group="/dia/task-dev",
+    batch_role_arn="arn:aws:iam::000000000000:role/fake-batch-role",
     cross_account_role_arn=ROLE_ARN,
 )
 
@@ -154,6 +156,25 @@ def test_buckets_check_names_each_bucket_that_fails():
     assert result.status is Status.FAIL
     assert "gds-idea-dia-batch-dev" in result.detail
     assert "text-extracted" not in result.detail
+
+
+def test_bedrock_batch_check_lists_one_job_and_starts_nothing():
+    bedrock = MagicMock()
+
+    result = check_bedrock_batch(bedrock)
+
+    assert result.status is Status.OK
+    bedrock.list_model_invocation_jobs.assert_called_once_with(maxResults=1)
+    bedrock.create_model_invocation_job.assert_not_called()
+
+
+def test_bedrock_batch_check_fails_when_listing_is_denied():
+    bedrock = MagicMock()
+    bedrock.list_model_invocation_jobs.side_effect = _client_error("AccessDeniedException")
+
+    result = check_bedrock_batch(bedrock)
+
+    assert (result.name, result.status) == ("bedrock batch jobs", Status.FAIL)
 
 
 # --- source access ---
@@ -315,6 +336,7 @@ _OK = {
     "runtime config": CheckResult("runtime config", Status.OK, "x"),
     "ledger table": CheckResult("ledger table", Status.OK, "x"),
     "buckets": CheckResult("buckets", Status.OK, "x"),
+    "bedrock batch jobs": CheckResult("bedrock batch jobs", Status.OK, "x"),
     "source gats_business_cases": CheckResult("source gats_business_cases", Status.OK, "x"),
     "neptune": CheckResult("neptune", Status.OK, "x"),
 }
@@ -330,6 +352,7 @@ def _patched_checks(*, identity=None, config=CONFIG):
         patch("dia.preflight.check_runtime_config", return_value=(_OK["runtime config"], config)),
         patch("dia.preflight.check_ledger_table", return_value=_OK["ledger table"]),
         patch("dia.preflight.check_buckets", return_value=_OK["buckets"]),
+        patch("dia.preflight.check_bedrock_batch", return_value=_OK["bedrock batch jobs"]),
         patch("dia.preflight.check_source_access", return_value=_OK["source gats_business_cases"]),
         patch("dia.preflight.check_neptune", return_value=_OK["neptune"]) as neptune,
     ):
@@ -355,6 +378,7 @@ def test_local_preflight_runs_the_checks_local_runs_need_and_not_neptune(local):
         "runtime config",
         "ledger table",
         "buckets",
+        "bedrock batch jobs",
         "source gats_business_cases",
     ]
     neptune.assert_not_called()
@@ -426,7 +450,7 @@ def test_preflight_skips_everything_else_when_the_environment_is_unknown(local):
         results = run_preflight()
 
     assert results[0].status is Status.FAIL
-    assert [r.status for r in results[1:]] == [Status.SKIP] * 4
+    assert [r.status for r in results[1:]] == [Status.SKIP] * 5
     assert "neptune" not in [r.name for r in results]
 
 
@@ -436,5 +460,5 @@ def test_task_preflight_includes_neptune_among_the_skipped_when_the_environment_
     with _patched_checks(identity=identity):
         results = run_preflight()
 
-    assert [r.status for r in results[1:]] == [Status.SKIP] * 5
+    assert [r.status for r in results[1:]] == [Status.SKIP] * 6
     assert results[-1].name == "neptune"
