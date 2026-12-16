@@ -138,13 +138,13 @@ replaces. Each ends with a real run, whose numbers go in the handover.
    *Check:* stop a task while it waits, run again: it collects the same job.
 4. **Cost and scale, before prod.** `--estimate`, cutting windows over the token limit
    down so those documents no longer fail, `--departments`, and removing the pooled
-   embedder if local runs no longer need it.
+   embedder if local runs no longer need it (done in slice 2).
    *Check:* `--estimate` for all of prod (about 11,600 documents) and the account's
    batch quotas.
 
-## To check before slice 2
+## To check before the first remote run
 
-- Titan Embed v2 batch jobs run in eu-west-2 on our account (#53's live runs suggest so).
+- Titan Embed v2 batch jobs run in eu-west-2: the AWS docs list it, and #53's live runs worked. Not run from this repo.
 - The account's batch quotas: records per job, concurrent jobs.
 - Whether a task that waits hours is acceptable until #67 is done.
 

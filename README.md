@@ -16,7 +16,7 @@ uv run dia --version
 - `dia pipeline preflight` — check that this process can do what the pipeline needs (see below)
 - `dia pipeline metadata` — label the GATS documents from the exports: a dry run, or with `--write` the real thing (see below)
 - `dia pipeline text` — Stage 1 of the graph: extract the text of the GATS documents, with each one's label (see below)
-- `dia pipeline chunk` — Stage 2 of the graph: split each document's text into chunks. Local runs only so far (see below)
+- `dia pipeline chunk` — Stage 2 of the graph: split each document's text into chunks, locally or as a task (see below)
 - `dia pipeline ledger list` and `status` — see what each stage has done to each document (see below)
 
 ### Metadata labels
@@ -136,14 +136,23 @@ it; before that the task stops with "No such command". Try it with a local run f
 uv run dia pipeline text --limit 2                       # a local text run first, so there is something to chunk
 uv run dia pipeline chunk --limit 2 --input local        # chunk what that run left in ./output/
 uv run dia pipeline chunk --limit 2                      # chunk the real text outputs (read only)
+uv run dia pipeline chunk --limit 10 --remote            # as a task: Bedrock batch job, real ledger, chunks bucket
 ```
 
 Plan: `docs/plans/chunk-stage.md`. It takes the text stage's done records, newest first, skips what
 this stage already has at that version, and for each document reads its text output, embeds the
 sentence windows with on-demand Titan calls (about 12 seconds a document), cuts the chunks and writes
 one JSON per document to `./output/chunks/gats_business_cases/`. It works on a copy of the ledger
-and writes nothing else. `--limit` is required and counts documents attempted; `--ignore-ledger` and
-`--retry-failed` work as for the text stage. There is no `--remote` yet.
+and writes nothing else. A local run needs `--limit` (it counts documents attempted); `--ignore-ledger` and
+`--retry-failed` work as for the text stage.
+
+With `--remote` a task does the same with the real ledger and writes to the chunks bucket. It embeds with
+Bedrock batch jobs, 100 documents' windows to a job, each job padded up to Bedrock's minimum of 100 records
+(the summary shows the padding, which is thrown away). The task waits for each job, which takes minutes or
+more however small it is, so follow it with `dia pipeline tasks logs <id> --follow`. A task that is stopped
+while it waits loses that job's results: the next run submits it again and pays again. A `--remote` run
+asks first, in dev unless there is a `--limit`, and always in production (`--yes` skips). `--input` and
+`--ignore-ledger` are for local runs only.
 
 What happens when something goes wrong:
 

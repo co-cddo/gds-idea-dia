@@ -406,7 +406,7 @@ detail when its turn comes, using the real output of the stage before it.
   - [ ] 12a. A local run, end to end: semantic splitting split at the embedding step, toolkit
     IDs, one JSON output per document, on-demand Titan embeddings. Built; the real run is to do.
   - [ ] 12b. Remote runs with a Bedrock batch job, padded to 100 records: the `chunks` bucket,
-    Bedrock permissions, `--remote`.
+    Bedrock permissions, `--remote`. Built; the real run is to do.
   - [ ] 12c. Surviving a stopped task: a `submitted` ledger record plus an S3 manifest per job.
   - [ ] 12d. Cost and scale: `--estimate`, long windows cut down, `--departments`.
 - [ ] 13. **Propositions** and 14. **topics**: Bedrock batch inference, padded to 100

@@ -800,9 +800,10 @@ def _start_chunk_task(limit: int | None, retry_failed: bool, *, skip_confirmatio
     _run_remote(command, wait=wait)
 
 
-# How many documents' windows go to one Bedrock batch job. About 70 windows a document on average, so
-# this stays well under a job's 50,000-record limit, and bounds how much a stopped task can lose.
-DOCUMENTS_PER_BATCH_JOB = 500
+# How many documents' windows go to one Bedrock batch job. A first guess: 20 real documents gave about 370
+# windows each, so 100 documents is about 37,000 records, one job under its 50,000-record limit. It also bounds
+# how much a stopped task loses. Not tuned: every job takes at least about 10 minutes however small.
+DOCUMENTS_PER_BATCH_JOB = 100
 # On-demand embedding is slow, so a local run saves its progress every few documents.
 DOCUMENTS_PER_LOCAL_GROUP = 5
 

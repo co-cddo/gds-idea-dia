@@ -279,8 +279,8 @@ extractor fix #90 and the text stage, step 10). The chunk stage's first slice is
     two columns beside each other (read in the PDF's own order); scanned PDFs (they have no text and
     fail as "no text extracted").
 
-- **The chunk stage, slice 1 (`dia pipeline chunk`, step 12; local only; in review).** Planned in
-  `docs/plans/chunk-stage.md` (four slices; this is the first). Built and tested with fakes, **not yet run
+- **The chunk stage, slices 1 and 2 (`dia pipeline chunk`, step 12; in review).** Planned in
+  `docs/plans/chunk-stage.md` (four slices; the first two are built). Built and tested with fakes, **not yet run
   against real Bedrock**: the first real run (`dia pipeline text --limit 2`, then `dia pipeline chunk --limit 2
   --input local`) is still to do and its numbers belong here. What exists:
   - `dia.chunking.semantic`: `build_windows(text, config)` and `replay(split, vectors, config)`, which cut
@@ -302,9 +302,35 @@ extractor fix #90 and the text stage, step 10). The chunk stage's first slice is
     counts attempts. The ledger is saved after each document. **A text record with no `output_location` is
     skipped and not recorded: the legacy import made all of dev's 5,888, so only documents the new text stage
     has done can be chunked.**
-  - Known limits: every window is one Bedrock call (about 12 s a document); a window over the token limit
-    fails its document (slice 4 cuts it down); the stored settings fingerprint is not compared with anything
-    yet; no `--remote` (slice 2) and no `--departments` (slice 4).
+  - Known limits: a local run embeds every window with one Bedrock call (about 12 s a document); a window over
+    the token limit fails its document (slice 4 cuts it down); the stored settings fingerprint is not compared
+    with anything yet; no `--departments` (slice 4).
+  - **Slice 2, remote (built and tested with fakes; never run against real Bedrock or as a task).**
+    - Infrastructure: the `chunks` bucket (retained), read and write on it for the task role; the task role can
+      create, read and list Bedrock batch jobs (`stacks/shared/iam.py: grant_bedrock_batch_jobs`: create on the
+      Titan model and this account's job ARNs, get on job ARNs, list on `*`, `iam:PassRole` on the batch role
+      only and only to Bedrock; no stop); the batch role's `InvokeModel` is narrowed from `*` to
+      `BATCH_MODEL_IDS` (Titan; steps 13 and 14 add their models); `batch_role_arn` is a new required field of
+      `RuntimeConfig`, so a checkout older than this change cannot read the new parameter; preflight checks the
+      chunks bucket and lists batch jobs (`bedrock batch jobs`). **The permissions are from AWS's reference
+      table, not proven by a real job.**
+    - `dia.embeddings.bedrock_batch_client`: `submit_batch_embeddings`, `get_job_state`,
+      `collect_batch_embeddings` and `embed_with_batch_jobs`. Every job is padded to 100 records with `pad-N`
+      filler (billed; discarded on collect). Record IDs are plain numbers; the job's record ID to token map is
+      in memory only. The on-demand fallback, tail rebalancing, `batch_semantic_splitter`, `pooled_bedrock`
+      and the `aioboto3` dependency are gone.
+    - `dia.chunking.embedder`: `TitanEmbedder` (on demand) and `BatchEmbedder` (waits for its jobs) return one
+      entry per text: a vector, or an `EmbeddingFailure` for a text the model rejects. A failed record fails
+      only its document. A failed job (Failed, Stopped, Expired) stops the run.
+    - The stage embeds `documents_per_embed` documents' windows in one call (`ChunkRunOptions`): 100 in a
+      task (about 37,000 windows, from 370 a document measured on 20 documents: one job, under its 50,000-record
+      limit; a first guess, not tuned), 5 locally. Records are still saved after each document.
+    - `dia pipeline chunk --remote [--limit N] [--retry-failed] [--yes] [--no-wait]`, and inside a task the same
+      command uses the real ledger, the chunks bucket and batch jobs (`chunking/{source}/{job}/` in the batch
+      bucket). `--limit` is optional there; a local run still needs it. Same confirmation rules as the text
+      stage.
+    - **Known limits:** a task stopped while it waits loses the job's results and pays again (slice 3); the
+      wait has no time limit (#67); jobs take minutes at least however small; Titan batch quotas unchecked.
 
 **Not started:** every stage after the chunk stage (propositions, topics, validate, embed, load).
 
@@ -373,11 +399,12 @@ PDF and Word); it also needs prod deploy access (section 4).
    next to each run's output. Today a run only prints its summary and uses plain `logging`. Check the
    dependency fits the task image.
 6. **Step 12, the chunk stage,** in four slices (`docs/plans/chunk-stage.md`): (1) a local run, built, with its
-   real run still to do; (2) remote runs with a Bedrock batch job, padded to 100 records (the `chunks` bucket,
+   real run still to do; (2) built, not yet run: remote runs with a Bedrock batch job, padded to 100 records (the `chunks` bucket,
    Bedrock and `iam:PassRole` permissions on the task role, the batch role's ARN in the runtime config, a
    preflight check, `--remote`); (3) surviving a stopped task (a `submitted` ledger record holding the job ARN,
    plus an S3 manifest per job); (4) cost and scale (`--estimate`, long windows cut down, `--departments`).
-   Before slice 2, check that Titan batch jobs run in eu-west-2 on our account and the batch quotas.
+   Slices 1 and 2 are built; the real runs are still to do (section 1). The AWS docs list Titan Text Embeddings
+   V2 for batch in eu-west-2; the batch quotas (records per job, concurrent jobs) are unchecked.
 7. **Steps 13 and 14, propositions and topics:** Bedrock batch inference through the toolkit's batch
    extractors, driven directly (spec 3.1), padded to 100 records.
 8. **Step 15, validate:** pure Python; port the old repo's `topic_reconciliation.py` and
