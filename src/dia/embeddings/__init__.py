@@ -3,7 +3,7 @@ package if they prove useful beyond this project.
 
 Contract for anything added under this module:
   - No imports from dia.config, dia.pipeline.*, dia.document_types,
-    dia.ledger, or any other dia-specific module.
+    dia.pipeline_ledger, or any other dia-specific module.
   - Only third-party dependencies: llama_index, boto3/aioboto3. Not
     graphrag_toolkit - that pulls in a heavy, project-adjacent dependency
     tree (spacy, tiktoken, anthropic-bedrock, ...) that would undermine

@@ -40,7 +40,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Document pipeline stages (extract-text, chunking, graph extraction, ...). The task image installs only this.
+# Document pipeline stages (the text stage, chunking, graph extraction, ...). The task image installs only this.
 pipeline = [
     "aioboto3>=13.0.0",
     "graphrag-lexical-graph>=3.19.1",

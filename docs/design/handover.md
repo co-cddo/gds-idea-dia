@@ -11,8 +11,9 @@ facts that are not obvious from the code.
 
 ## 1. Where things stand
 
-State when this was written, with `dev` at #88 (the pipeline ledger, step 9). Check `gh pr list` and
-`git log origin/dev` before relying on it.
+State on 16 December 2026, with `dev` at #90 (the extractor fix, on top of the text stage and
+`dia pipeline text`, step 10). Open: #93 (the deletions of the first-build text pipeline). Check
+`gh pr list` and `git log origin/dev` before relying on it.
 
 **Built, and run for real in dev**
 
@@ -238,30 +239,21 @@ State when this was written, with `dev` at #88 (the pipeline ledger, step 9). Ch
   `dia pipeline <stage>` command that runs locally and with `--remote`. What
   "latest" means is not decided (see section 2).
 
-- **The text stage (`dia pipeline text`, step 10: the new code is #91, #92, #89 and the extractor fix #90;
-  the deletions are a later PR).** Built and tested with fake S3, a local ledger and the real task
-  image's import check, and **run locally against the real dev bucket and ledger** (see "The first
-  real run" in the step 10 plan). Not yet run as a task: `--remote` uses the deployed image, so it
-  needs these merged and deployed first. The new code is `dia.sources.document_listing` (one listing
-  gives versions, which documents have a label, and a count of the files no extractor reads),
-  `dia.sources.access`
-  (`reader_client`: refreshing credentials narrowed by a session policy; checked in dev, section 6),
-  `dia.extractors.content_type_for` (extension to MIME type, `None` if unsupported),
-  `dia.pipeline.text_stage` (`run_text_stage`, `TextRunSummary`) and the command in
-  `cli.py`. `dia.sources.sidecar.label_metadata` turns a label into the output's `metadata`.
-  `dia.sources.sidecar.is_document_key` is now public and shared with the metadata dry run.
-  The outcomes of each document, the output shape and the options are as the plan below describes,
-  with these details: a run is `list` then `pending` then read the labels of the pending PDF and Word
-  files that have one, then `choose_documents`, then 4 threads extract and write, and the ledger is
-  saved every 100 documents. Failed means the extractor raised or the text was empty. An S3 error
-  or a failed write stops the run and records nothing for the document. The command exits 0 when the
-  run finishes, even if some documents failed (they are listed, and `ledger list --failed` shows
-  them); it exits 1 when the run stops. `--remote` confirms first (dev without `--limit`, and
-  always in prod, where the warning also says so when there is no `--limit`; `--yes` skips) and starts the same command in a task without `--remote` and
-  `--yes`; the task knows it is remote from `running_in_ecs_task()`, and `--ignore-ledger` is
-  refused in a task. The text stage is GATS only for now (`SOURCE_NAME`). The task image imports the
-  new modules (`TASK_MODULES`, including `dia.extractors`, which proves `pdfplumber` and `python-docx`
-  are in the image). **Not done yet:** the deletions listed in the plan (a later PR), and a real run as a task.
+- **The text stage (`dia pipeline text`, step 10; on `dev` since #91 and #94).** Tested with fake S3, a
+  local ledger and the real task image's import check, and **run on a laptop against the real dev
+  bucket and ledger** (see "The first real run" in section 2). **Never run as a task yet.** Where it is:
+  `dia.sources.document_listing` (one listing gives each readable file's version, which have a label,
+  and a count of the files no extractor reads), `dia.sources.access` (`reader_client`: credentials that
+  refresh themselves, narrowed by a session policy; checked in dev, section 6),
+  `dia.extractors.content_type_for` (file name to content type, `None` if unsupported),
+  `dia.pipeline.text_stage` (`run_text_stage`, `TextRunSummary`) and the command in `cli.py`.
+  `dia.sources.sidecar.label_metadata` turns a label into the output's `metadata`, and
+  `is_document_key` is shared with the metadata dry run.
+  A run: list, drop what the ledger has, read the labels of the pending PDF and Word files that have
+  one, `choose_documents`, then 4 threads download, extract and write, and the ledger is saved every
+  100 documents. What each document ends as, the options and the output shape are in section 2.
+  The task image imports the new modules (`TASK_MODULES`, including `dia.extractors`, which proves
+  `pdfplumber` and `python-docx` are in the image).
 
 - **Extractors: text and tables once, in reading order (#90).** The PDF extractor
   wrote each table as markdown and then the page text, which already holds the table's text, so every
@@ -287,223 +279,190 @@ State when this was written, with `dev` at #88 (the pipeline ledger, step 9). Ch
     two columns beside each other (read in the PDF's own order); scanned PDFs (they have no text and
     fail as "no text extracted").
 
-**Not started:** every stage after the text stage.
+**Not started:** every stage after the text stage (chunk, propositions, topics, validate, embed, load).
 
-**Old code still in the repo.** The rest of `src/dia` is the first build: `extract-text`
-and its runner, `sources/known.py`, `DataSource`, the `metadata` package, the old
-ledger and its CLI, writers, filters, and the agent. Only the old text stage ever ran
-(see `docs/extract-text.md`). It is disposable: each PR removes what it replaces.
+**Old code, removed in #93 (open).** The first build's `extract-text` and its runner, `sources/known.py`,
+`protocol.py` and `s3.py`, `DataSource` and `DocumentReference` (so `dia/types.py`), the `metadata`
+package, the old ledger and its `dia ledger` commands, the filters, `TextExtractionConfig` and
+`docs/extract-text.md`, about 4,900 lines. Until #93 merges they are still on `dev`. It leaves the old
+DynamoDB table `dia-ledger-{phase}` deployed (CDK retains it, and the task role keeps a grant on it):
+drop it in an infra PR, since deleting a table is destructive. Still the first build, to replace or keep
+when their step comes: `writers/`, `graph_extraction_*`, `embeddings/`, `clients/` and the agent.
+`src/dia/processing/` and `src/dia/text/` are empty packages nothing imports.
 
 ## 2. What to do next
 
-Follow section 7 of the spec. In short, the order is:
+Follow section 7 of the spec. Steps 1 to 10 of the build plan are done or in review; step 10's real run is
+what is left. In order:
 
-1. **Metadata model and sidecar format.** Done (`dia.sources.sidecar`).
-2. **The GATS metadata step.** Done: the mapping, the dry run and the writing. The labels
-   are in the prod bucket (see section 1).
-3. **The minimal ledger.** Built (`dia.pipeline_ledger`), with `open_ledger` and the `dia pipeline ledger`
-   commands. The legacy import has been run in dev.
-4. **S3 reader and the text stage** (`dia pipeline text`), which delete `known.py`, `DataSource`,
-   `extract-text` and the old metadata package. **The new code is built (#91, #92, #89, #90); next
-   are a real run in dev (`--limit 3` locally, then `--remote --limit 10`) and the deletions PR. The plan is below.**
-5. **Chunk, propositions, topics, validate, embed, load**, then check the result with
-   the agent.
+### 2.1 Land the open PRs
 
-Then harden the ledger and CLI, and scale up to all of GATS and the other sources.
+1. **#93, the deletions.** It is not needed for the trial. To check it is complete, this should print
+   nothing:
+   `grep -rnE "dia\.(ledger|metadata|filters|types)\b|sources\.(known|protocol|s3)|TextExtractionConfig|TextExtractionRunner|DocumentReference|extract-text" src tests scripts stacks task README.md`.
+2. If the AI reviewer should look again at a PR after a push, remove and re-add the `ai-review` label.
 
-### Plan for step 10: the S3 reader and the text stage
+### 2.2 Choose the trial's documents
 
-Reviewed against the code and settled in a design session. The new code is built (#91, #92, #89, #90), as
-described in section 1; the deletions PR is not. Before starting: run `gh pr list` and
-`git log origin/dev`.
+`--limit N` takes the newest label dates, and the newest are in the future (older-export spend start
+dates, 2027), so `--limit 10` is about 1 to 3 cases, not 10. Options, simplest first:
+1. **Leave it** for the first `--remote` run. It only has to prove the task works end to end.
+2. **Choose by case**: a new option to take at most K documents per `spend_id`, or an explicit
+   `--spend-ids "A,B"`. Predictable, and the agent gets several different cases to answer about.
+3. **Choose by export**: only documents from the newer export, whose date is the submit date (no future
+   dates). It means passing the export's information to the stage, which today does not know about exports.
 
-The legacy ledger import (section 1) has been run in dev: 5,888 documents are already done for the
-text stage. Without it a run would redo them, and every later stage would load them again and pay
-Bedrock for them again. It is dev only, so prod starts empty.
+Recommendation: 1 for the first run, then 2 for the trial the agent is asked about. Needs a decision.
+
+### 2.3 The trial as a task, in dev
+
+After CI has deployed the image from `dev` with #90 in it (the deploy run of #90 failed on 16 December
+because two deploys overlapped on the bastion stack; check the latest `dev` deploy succeeded, or re-run it):
+1. `uv run dia pipeline preflight --remote` (all checks, including the ledger table and the source).
+2. `uv run dia pipeline text --remote --limit 10`. With a limit in dev it does not ask. Follow the logs
+   (`dia pipeline tasks logs <id> --follow`). Expect exit 0, 10 new outputs in the text-extracted
+   bucket under `gats_business_cases/files/`, and 10 new `done` records in
+   `dia pipeline ledger list --source gats_business_cases --stage text`.
+3. Open one output and compare it with the local one. Check the task's time and any `AccessDenied`:
+   the task role has never read GATS through the narrowed session, and `TEXT_EXTRACTED` and the
+   ledger have never been written from a task.
+4. Run the same command again: it should do nothing (`already done`), which proves the ledger works
+   from a task.
+5. Record the counts and the time here, in "The first real run".
+
+### 2.4 Scale the text stage
+
+Run `--remote` with no limit in dev (asks first): about 6,300 documents to do. On a laptop it was about
+0.4 s a document, so about 45 minutes; a task has 2 vCPU and may be slower. If it takes hours, the
+options are in "Known limits" below (a process pool, a per-document time limit, #67, #68). Prod
+starts empty (the legacy import is dev only), so its first run does about 15,900 documents (about 11,600
+PDF and Word); it also needs prod deploy access (section 4).
+
+### 2.5 The next steps of the build plan
+
+5. **Step 11, Powertools logging and metrics** (spec 3.9), added to the text stage first. The fields
+   (`run_id`, `phase`, `stage`, `source`, `doc_key`, `event`, `outcome`, `duration_ms`, `error_type`,
+   `code_version`), the metrics (processed, failed, skipped per stage and source) and a summary file written
+   next to each run's output. Today a run only prints its summary and uses plain `logging`. Check the
+   dependency fits the task image.
+6. **Step 12, the chunk stage.** The slow one: in the old repo, semantic splitting with on-demand
+   embeddings took up to an hour for 100 documents. It waits on the network, not the CPU, so a process
+   pool does not help; the spec's answer is Bedrock batch jobs (padded to 100 records), where the measure
+   becomes how long a job takes and its ID is kept in the ledger. Use the design on the `graph-chunking`
+   branch (#53: ADR 0001 and `docs/plans/graph-extraction-stage.md`) and rewrite it small. Decide first:
+   semantic or sentence splitting, the embedding model (#48 to #52), and where batch job state lives
+   (spec 3.6 question 5). It reads the text stage's outputs, so use the real ones from the trial. It needs
+   Bedrock access on the task role, a cost estimate option, and the same one-hour cap care as S3.
+7. **Steps 13 and 14, propositions and topics:** Bedrock batch inference through the toolkit's batch
+   extractors, driven directly (spec 3.1), padded to 100 records.
+8. **Step 15, validate:** pure Python; port the old repo's `topic_reconciliation.py` and
+   `post_processing.py` (reconciliation works per file).
+9. **Step 16, embed and load,** written as a new version of each document. Needs the `aoss` permission and
+   an OpenSearch check in preflight; it also exercises the Neptune write permissions, which are untested.
+10. **Step 17, check the result with the agent.** The agent must first query current versions only.
+
+### 2.6 Harden and scale (Milestone D)
+
+The ledger's in-progress lock and stale settings (a changed extractor or prompt marks documents stale
+and asks before redoing them), shared CLI options and a shared confirmation helper (the rule is in
+`cli_helpers.remote_run_warning`), `dia status` and `dia sources check`, purge, task size and run time
+limits (#68, #67), all of GATS, then SR bids 2025 and the other sources. Prune is deferred.
+
+### 2.7 Small cleanups, any time
+
+- Move the metadata command and `scripts/import_legacy_ledger.py` onto `reader_client`, then delete
+  `preflight.source_s3_client` (it assumes the role once, with no narrowing).
+- Delete `scripts/import_legacy_ledger.py` and its test once nobody needs to rerun it (the import has run
+  in dev; it is safe to rerun).
+- Drop the old `dia-ledger-{phase}` table, its grant in `stacks/pipeline_task.py` and the test for it
+  (an infra PR).
+- Delete the empty `src/dia/processing/` and `src/dia/text/` packages.
+- Evaluate the extraction on a larger sample (section 4).
+
+### Step 10 in detail: what was built, and what to remember
+
+**What a run does.** For GATS: list the documents bucket once (`list_documents`), drop what the ledger has
+at the document's current version (`pending`), read the label of each remaining PDF and Word file that has
+one, choose the documents (`choose_documents`: the chosen departments, newest label date first, up to
+`--limit`), extract each with 4 threads, write its output, and **only then record it as done**, saving
+the records every 100. If the run stops first there is no record and the document is simply done again.
+
+| Case | Result |
+|---|---|
+| Extracted | output written, then recorded done |
+| The extractor raises, or the text is empty (a scan) | recorded failed, with the reason. Skipped until the document changes or `--retry-failed` |
+| No label, or a label that does not parse | counted and reported, **not recorded**, so fixing the label is enough |
+| Deleted since the listing | counted, not recorded |
+| Not PDF or Word (pptx, xlsx, png, eml, doc) | counted by extension, not recorded: it becomes pending on its own when #85 adds the type, and costs nothing to look at again, so there is no `skipped` status |
+| An S3 error, or a failed write | **the run stops**, nothing recorded for that document. An expired login must not mark thousands of documents failed |
+
+**Output.** The `TextExtractionOutput` shape (`dia.pipeline.models`), which the graph adapter and source read:
+`key`, `source_name`, `content_type`, `version` (the document's `LastModified` as `document_version`, no
+longer the S3 ETag), `text`, `chars`, `metadata`, `extracted_at`, `code_version`. `metadata` is the label's
+fields (`model_dump(mode="json", exclude_none=True)`, so a missing field is left out and never `null`),
+with `date` as ISO (`2026-11-24`; the label's number `20261124` reads worse to an LLM). `to_document` is in
+`pipeline/graph_extraction_adapter.py`; it leaves `metadata` visible to the LLM. Written locally to
+`./output/text-extracted/{source}/{key}.json`, and remotely to the text-extracted bucket at
+`{source}/{key}.json` (for example `gats_business_cases/files/<name>.pdf.json`).
+
+**The command.** `dia pipeline text [--limit N] [--departments "A,B"] [--ignore-ledger] [--retry-failed]
+[--remote] [--yes] [--no-wait]`.
+- A **local** run reads the real bucket with your credentials, writes only to `./output/`, works on a copy
+  of the ledger, and never asks.
+- **`--remote`** confirms, then starts a task that runs the same command without `--remote` and `--yes`.
+  The task knows it is remote from `running_in_ecs_task()`, so it uses the real ledger and bucket, and never
+  prompts. Confirmation (spec 3.3, first built here): in prod every `--remote` run asks; in dev it asks unless
+  there is a `--limit`; the default is no; `--yes` skips. A local run never asks.
+- `--yes` and `--no-wait` without `--remote`, `--ignore-ledger` with `--remote` or inside a task, `--remote`
+  inside a task, and an empty `--departments` are usage errors.
+- Exit code: 0 when the run finishes, even if some documents failed (they are listed, and
+  `dia pipeline ledger list --source gats_business_cases --stage text --failed` shows them); 1 when the run
+  stops on an S3 or disk error, or when setting up the run fails (that message does not claim documents were
+  recorded). Errors go to stdout, like every other command in `cli.py`.
+- GATS only for now (`SOURCE_NAME`). Labels of all pending candidates are read even with `--limit`, because
+  the date is only in the label (about 10,000 reads on a first run), but only the chosen documents are
+  extracted and recorded.
+
+**The reader's credentials.** Prod reads the bucket directly with the task role. Dev reads it through the
+cross-account role, which can read all of production and whose role-chained login lasts at most an hour.
+`reader_client` narrows the session with a policy (`s3:GetObject` on `<bucket>/files/*`, `s3:ListBucket` with
+an `s3:prefix` condition of `files/*`, 348 characters of AWS's 2,048) and refreshes the credentials before
+they expire (botocore's `RefreshableCredentials`, through its private `_credentials`, which a test covers).
+Checked in dev against the real bucket (section 6). The task role already has read and write on
+`TEXT_EXTRACTED` and the ledger and `sts:AssumeRole` on the role in dev.
 
 **The first real run (local, dev, 4 December 2026).** `uv run dia pipeline text --limit 3`, then
-`--limit 40`, with the real bucket (through the narrowed role) and a copy of the real ledger, writing
-only to `./output/`. Both finished with no failures. The listing found 12,199 PDF and Word files,
-5,888 already done, 110 with no label, 0 labels that do not parse, and 3,877 files no extractor reads
-(1,790 pptx, 1,745 xlsx, 92 png, 85 eml, 81 doc). Reading about 6,300 labels, listing and copying the
-ledger took about 40 seconds. Forty documents took about 15 seconds more, about 0.4 seconds each
-(about 0.5 s of CPU each, on a 12-core laptop with 4 threads): the full 6,300 to do would be about
-45 minutes here, probably longer on a task's 2 vCPU. Two things to know:
-- **`--limit` picks the newest label dates, and those are in the future.** The newest dates are
-  2027-09 (an older-export spend start date, as the metadata notes say). The three outputs of
-  `--limit 3` are three uploads of the same case (`COSC-00437`, the same 39,089 characters), and
-  the 40 span only 8 spend IDs. So "the latest 10" for the trial is about 1 to 3 cases, not 10. Decide
-  how to pick the trial's documents (by newer-export date, by spreading over cases, or by name) before
-  the `--remote --limit 10` run. This is the open question from section 2 on what "latest" means.
-- The extracted text of that case began with a table that held an email client's toolbar text
-  (`--- Page 1 Tables --- | Outlook Search | ...`), and the extractors wrote every table's text
-  twice. Both are fixed by #90 (see section 1). Outputs made
-  before that fix are not redone by the ledger (it does not record the code version as a reason to
-  redo), so merge the fix **before** the first `--remote` run.
-
-**What it does.** For GATS, list the documents bucket, read the label of each PDF and Word file,
-extract its text, and write one output JSON per document. A document is recorded as done in the
-ledger only after its output is written (the order rule in section 1).
-
-1. **List** `files/` once, with each object's `LastModified`. The version is
-   `document_version(LastModified)`. From the same pass, collect which `.metadata.json` keys exist.
-   `gats_sidecars.list_bucket_keys` returns keys only, and `list_versions` in
-   `scripts/import_legacy_ledger.py` is a one-time script that gets deleted, so the reader needs its
-   own lister.
-2. **Classify by extension, with no reads.** `.pdf` and `.docx` are supported. Anything else
-   (pptx, xlsx, png, doc, eml) is **unsupported: counted, not recorded.** It costs nothing to look at
-   again, so no ledger status is added, and a file becomes pending on its own when #85 adds its
-   type. The run summary prints one count by extension, not a line per file. This is checked before
-   the label, so an unsupported file with no label is not reported as "no label".
-3. **Skip what is done** with `pending(versions, ledger.records(...), retry_failed=...)`. The ledger
-   comes from `open_ledger(source, Stage.TEXT, names=..., remote=..., ignore_ledger=...)`, which
-   already gives the real table for a remote run and a local copy for a local one.
-4. **Choose the documents.** `--departments` and `--limit` need the labels, so read the labels of the
-   pending PDF and Word files that have one, then choose newest first by label `date` as
-   `choose_documents` does. The date is only in the label, so the labels of all pending candidates
-   are read even with `--limit` (about 10,000 on a first run). **A limited run extracts and records
-   only the documents it chose**, so a trial of 10 writes 10 records. `--limit N` counts documents attempted, not
-   documents that succeeded. A run without `--limit` handles every pending document.
-5. **Labels.** Read only labels known to exist from the listing: `read_labels` raises on a missing
-   key and would lose the whole batch. It reads 8 at a time by default (16 is the writer's setting).
-   A PDF or Word file with **no label**, or a label that **does not parse** (`from_json` raises
-   `SidecarError`, for example an old-format label with `department`), is logged and counted
-   (`no_label`, `bad_label`) and **not recorded**, so fixing the label is enough for the next run.
-   The old labels have never been checked against `Sidecar`.
-6. **Extract.** `get_extractor` takes a MIME type, not an extension, and the mapping lives in
-   `sources/s3.py`, which is deleted. Move it into `extractors/` as a small function from key to MIME
-   type (`None` for unsupported). The output's `content_type` uses the same value.
-   - Text that is empty after stripping: **failed**, "no text extracted" (a scanned PDF). It shows in
-     `ledger list --failed` and can be retried once there is OCR.
-   - Any other exception: failed, with the error. Skipped until the document changes or `--retry-failed`.
-7. **Write the output.** Local: `./output/text-extracted/{source}/{document_key}.json`, the same
-   layout as the bucket, kept apart from `./output/ledger/` and `./output/metadata/` (which holds the
-   only copy of the old labels). Remote: `Bucket.TEXT_EXTRACTED` at `{source}/{document_key}.json`,
-   for example `gats_business_cases/files/HMRC case.pdf.json`. This does not collide with the old
-   outputs, which used `gats-business-cases/`.
-8. **Then record it as done,** in batches of 100, so a stopped run loses at most one batch.
-   `DynamoLedger.record` sends 25 at a time without a transaction, so a crash can leave part of a
-   batch recorded. That is safe, because those outputs are already written.
-
-**Output.** Keep the `TextExtractionOutput` shape (`dia.pipeline.models`): the graph adapter and source
-read it, and chunking (step 12) comes next. `to_document` is in `pipeline/graph_extraction_adapter.py`,
-not in `models.py`; it leaves `metadata` visible to the LLM and hides the bookkeeping keys.
-- `metadata` is the label's fields, `sidecar.model_dump(mode="json", exclude_none=True)`, so a missing
-  field is left out and never `null` (as in the label file).
-- `date` is **ISO** (`2026-11-24`), set from `sidecar.date.isoformat()`, because the label's number
-  `20261124` reads worse to an LLM. A plain `model_dump()` holds a `datetime.date`, which
-  `json.dumps` in both writers cannot write, so test with the real writers, with and without a date.
-- `version` changes from the old S3 ETag to `document_version`. Old outputs are disposable.
-- The writers (`writers/`) return no location, so the stage builds `output_location` itself. Reuse
-  them, or replace them with something smaller.
-
-**The command.** `dia pipeline text [--limit N] [--departments "A,B"] [--ignore-ledger]
-[--retry-failed] [--remote] [--yes]`.
-- A **local** run reads the real bucket with your credentials and writes only to `./output/`. It
-  never asks.
-- With **`--remote`** the CLI confirms, then starts a task with `_run_remote` and follows it. The
-  task runs the same command without `--remote` and `--yes`, and knows it is remote from
-  `dia.preflight.running_in_ecs_task()`, so it uses the real ledger and bucket. It never prompts.
-- **Confirmations (spec 3.3) are first built here, for `--remote` only.** Dev, no `--limit`: warn and
-  ask, default no. Prod: every `--remote` run asks. `--yes` skips. Read-only commands never ask.
-  There is no shared helper yet (`cli.py` uses inline `typer.confirm`), so write one.
-- `dia.cli` is already in `TASK_MODULES`, but the CLI imports inside each command, so add the new
-  stage and reader modules explicitly (and `dia.pipeline_ledger`, for clarity). `pdfplumber` and
-  `python-docx` are in the `pipeline` extra, so the image can run the extractors.
-
-**The reader's credentials.** Prod reads the bucket directly with the task role: no role, no session
-policy. Dev reads it through the cross-account role (`RuntimeConfig.cross_account_role_arn`).
-`preflight.source_s3_client` calls `assume_role` once, with no policy and static keys, so after an
-hour every call fails with `ExpiredToken`. **Built** (`dia.sources.access`): `reader_client(location,
-role_arn, sts_client, session_name=, config=)` returns a plain client for a direct location, and for
-a cross-account one a client whose credentials refresh themselves (botocore `RefreshableCredentials`
-on a botocore session, through its private `_credentials`) and are narrowed by a session policy.
-The policy allows only `s3:GetObject` on `<bucket>/files/*` and `s3:ListBucket` on the bucket with an
-`s3:prefix` condition of `files/*`, built from the resolved location (348 characters; AWS allows
-2,048). Tested with a fake STS client, and checked against the real bucket in dev (section 6).
-
-The task role already has read and write on `TEXT_EXTRACTED` and the pipeline ledger, and
-`sts:AssumeRole` on the role in dev, so no CDK change should be needed. Existing tests count the
-writable buckets without naming them, and use a placeholder source bucket for prod: add tests that
-name `TEXT_EXTRACTED` and check the real GATS bucket.
-
-**What it deletes.** Counted with `wc -l`: about 1,780 lines of source, 2,990 of tests, and 231 of
-docs, about 5,000 in all, against about 900 added.
-
-| Delete | About |
-|---|---|
-| `src/dia/ledger/` (412), and `dia ledger list`, `clear`, `clone` in `cli.py` (`cli.py:56-171`, 116) | 530 |
-| `src/dia/metadata/` | 397 |
-| `sources/known.py`, `sources/protocol.py`, `sources/s3.py`, `DataSource` and `DocumentReference` in `types.py` | 158 |
-| `src/dia/filters/` | 45 |
-| `pipeline/text_extraction.py` and `pipeline/logging.py` | 303 |
-| `extract-text` and its helpers in `cli.py` (`cli.py:671-857`) | 187 |
-| Tests: `test_ledger*.py`, `test_metadata_*.py`, `test_filters.py`, `test_text_extraction*.py`, **`test_s3_document_source.py`** (198), the ledger and `extract-text` sections of `test_cli.py` (about 670), and parts of `test_pipeline_models.py` | about 2,990 |
-| `docs/extract-text.md` (231), and the `extract-text` lines in `README.md` (16, 124; the first links to the deleted doc) | 231 |
-
-**Edit, not just delete.** Both package `__init__.py` files import modules that are deleted, and every
-import under the package runs them first:
-- `src/dia/pipeline/__init__.py` imports `text_extraction`. Without the edit, `dia.pipeline.models`
-  (used by the graph adapter, the graph source and the new stage) fails to import.
-- `src/dia/sources/__init__.py` imports `known`, `protocol` and `s3`. Without the edit, everything
-  under `dia.sources` fails to import: `sidecar`, `definitions`, `gats_sidecars`, preflight, the CDK
-  stacks and the task image's smoke test. Reduce both to a docstring.
-
-**Dead code left behind, to remove in the same PR:** `TextExtractionConfig` (`config.py:59-68`) and its
-tests (`test_config.py:113-142`), and the `extract-text` mentions in `task/Dockerfile:62` and the
-comment at `pyproject.toml:43`. The old `dia-ledger-{phase}` table and its grant
-(`stacks/pipeline_task.py:196`, `test_task_role_can_use_the_ledger`) stay until an infra PR, since
-deleting a table is destructive.
-
-**Keep:** `extractors/` (reused; it imports only `pdfplumber` and `python-docx`, plus a comment about
-"the runner" at `pdf.py:38-40` to reword), `pipeline/models.py`, `dia.config` (`document_types.py`
-imports `ChunkingConfig`), `writers/` (see above), `graph_extraction_*` (step 12).
-
-**Order, each commit keeping the tests passing, as two PRs.**
-1. **New code (about +900):** the reader (lister with versions, labels, the extension mapping,
-   refreshing narrowed credentials); the stage, with injected clients and moto tests; the command,
-   with the confirmations and `TASK_MODULES`; the handover and spec.
-2. **Deletions (about -5,000):** the modules, the `__init__` edits, the tests, the dead config, the
-   docs.
+`--limit 40`, against the real bucket (through the narrowed role) and a copy of the real ledger, writing only
+to `./output/`. No failures. The listing found 12,199 PDF and Word files, 5,888 already done (the legacy
+import has been run in dev), 110 with no label, 0 labels that do not parse, and 3,877 files no extractor reads
+(1,790 pptx, 1,745 xlsx, 92 png, 85 eml, 81 doc). Reading about 6,300 labels, listing and copying the ledger
+took about 40 seconds. Forty documents took about 15 seconds more: about 0.4 s each (about 0.5 s of CPU, on a
+12-core laptop with 4 threads), so about 45 minutes for the 6,300 to do. Not yet timed on a task. Two things
+it showed: the newest label dates are in the future (section 2.2), and the extractors wrote table text twice
+and read a screenshot's window frame as a table (fixed in #90). The ledger does not redo outputs when the code
+changes, so any output made before #90 stays as it was.
 
 **Decided**
-- No `skipped` ledger status: unsupported types are counted and not recorded (above). The spec's
-  step 10 says the same.
-- A label that is missing or does not parse is not recorded. Empty text is failed.
-- `date` in the output is ISO, and absent fields are left out.
-- **A label corrected after a text run does not re-run the text stage.** The version is the
-  document's `LastModified`, and the label is a separate object. Putting the label's time in the
-  version would not work: step 8c rewrote every label on 26 November, so every version would change
-  and all ~5,900 legacy-import documents would be redone by every stage, including Bedrock. A
-  corrected label reaches the output only after a re-run with `--ignore-ledger` (local) or when the
-  document changes. If it is needed, store the label's ETag in the record and add a "labels changed"
-  check. Labels are rarely corrected now step 8 is done.
-- `--limit` and `--departments` choose from PDF and Word files, and a limited run touches only what
-  it chose. Confirmations apply to `--remote` only. Two PRs.
-- **The first run:** dev, remote, `--limit 10`: the 10 newest GATS cases by label date that are not
-  already in the ledger.
+- No `skipped` ledger status: unsupported types are counted and not recorded. A label that is missing or does
+  not parse is not recorded. Empty text is failed.
+- **A label corrected after a text run does not re-run the text stage.** The version is the document's
+  `LastModified`, and the label is a separate object. Putting the label's time in the version would not
+  work: step 8c rewrote every label on 26 November, so every version would change and all ~5,900
+  legacy-import documents would be redone by every stage, including Bedrock. A corrected label reaches the
+  output only after a re-run with `--ignore-ledger` (local) or when the document changes. If it is needed,
+  store the label's ETag in the record and add a "labels changed" check.
+- `--limit` and `--departments` choose from PDF and Word files, and a limited run touches only what it chose.
 
 **Known limits**
-- **Run time.** Extraction is CPU-bound, so the stage's 4 threads only overlap the downloads and
-  writes (the GIL; on the test fixture, 2 and 4 threads were no faster than 1). From a run of the old
-  code, 250 documents took about 4 minutes, so about 1 second a document: a full run over about
-  11,600 PDF and Word files is about 3 hours, and nothing stops a document that hangs (#67). Not
-  measured with this stage: about 0.4 s a document on a laptop (see "The first real run"), which is
-  about 45 minutes for the 6,300 documents to do, not 3 hours. Not yet measured on a task. Deferred: a process pool
-  (about 2x on 2 vCPU) and a time limit per document. The slow part of the old pipeline was the
-  semantic chunking, not the text: about an hour for 100 documents, with on-demand Bedrock
-  embeddings, in `gds-idea-assurance-knowledge-graphs`. That belongs to step 12 (see section 3).
+- **Run time.** Extraction is CPU-bound, so the 4 threads only overlap downloads and writes (the GIL: on the
+  test fixture, 2 and 4 threads were no faster than 1). About 0.4 s a document on a laptop; the old code did
+  250 documents in about 4 minutes. Nothing stops a document that hangs (#67). Deferred: a process pool
+  (about 2x on 2 vCPU) and a time limit per document.
 - **Prod starts empty.** The legacy import is dev only, so the first prod text run does about 15,900
-  documents (about 11,600 PDF and Word) and asks first. Plan it.
-- **No in-progress lock** (spec 3.6). Two runs at once duplicate work. Nothing is corrupted: the
-  writes are the same and the record keys match.
-
-**Check when it is built:** a stage test that records done only after the output is written (a
-failing write must leave no record); `--ignore-ledger` refused on a remote run (`open_ledger`
-already raises); a PDF with no label, and one with a bad label, are not recorded; an unsupported file
-is counted and not recorded, with or without a label; empty text is failed; a limited run records
-only the chosen documents; the confirmations; the credentials refresh and the session policy; the
-real run's counts recorded here afterwards.
+  documents and asks first. Plan it.
+- **No in-progress lock** (spec 3.6). Two runs at once duplicate work. Nothing is corrupted: the writes are the
+  same and the record keys match.
+- **The ledger does not redo a document when the extractor or code changes** (no stale settings yet).
 
 **Decided for the GATS metadata step**
 
@@ -598,6 +557,12 @@ real run's counts recorded here afterwards.
 
 ## 3. Open PRs, branches and issues
 
+**Open PRs.** #93 (removes the first-build text pipeline) and #53 (the chunking draft, below). Merged for
+step 10: #91 (reading a source), #94 (the text stage and `dia pipeline text`; it replaces #92 and #89, which
+were merged into the stack branches by mistake and reverted) and #90 (extractors: each table once, in reading
+order).
+
+
 **Empty source buckets.** The four sources that were dev-account buckets (SR25, SR21,
 NAO, the DIA documents) now point at new, **empty** buckets of ours. Their KBs aren't
 deployed, so nothing breaks, but the documents must be copied in before they are
@@ -655,10 +620,9 @@ what you don't need.
 - **The load stage needs** an `aoss` permission on the task role (the OpenSearch data
   access policy names the account root as principal), Bedrock access for the Bedrock
   stages, and an OpenSearch check in preflight.
-- **Use the new reader client everywhere a source is read.** `dia.sources.access.reader_client` gives
-  refreshing, narrowed credentials. `preflight.source_s3_client` still assumes the role once, with no
-  policy, and the metadata command and the legacy import script use it. Those runs are short, so it
-  was left alone; move them over, and delete `source_s3_client`, in a later PR.
+- **Use the new reader client everywhere a source is read** (section 2.7).
+- **Choose how the trial picks its documents** (section 2.2), and run it as a task (section 2.3).
+- **Drop the old `dia-ledger-{phase}` table** in an infra PR, once #93 has merged (section 2.7).
 - **A post-deploy smoke test** that runs `dia pipeline preflight --remote` in dev and
   fails on a non-zero exit. The command supports it. The dev deploy role would need
   `ecs:RunTask` and `iam:PassRole`, and it needs its own `workflow_run` workflow,
@@ -675,6 +639,9 @@ what you don't need.
 
 - **Small, reviewable PRs.** One thing per PR, with tests, opened as a draft. Each PR
   removes the old code it replaces, rather than one large deletion at the end.
+- **Stacked PRs and squash merges.** Merges to `dev` are squashes, so after the lower PR of a stack merges, its
+  commits are not in `dev`'s history. Change the next PR's base to `dev` and merge `dev` into its branch (no
+  force-push), or the PR shows the lower PR's commits again.
 - **Scope is GATS business cases first.** Other sources follow with the same approach.
 - **AI review.** Add the `ai-review` label for an advisory review from
   `gds-idea-ai-reviewer[bot]`. It is non-blocking, and no label means no run and no
@@ -714,6 +681,9 @@ what you don't need.
   `aws-cdk-lib` (about 220MB) because `gds-idea-cdk-constructs` depends on it. It is
   never loaded. Making it an optional extra upstream would remove it, but is a
   breaking change for every app that builds stacks.
+- **After a merge, or a change to `pyproject.toml` or `uv.lock`,** run `uv sync --all-extras`. A plain `uv run`
+  can sync the environment without the extras, and the agent tests then fail to collect (`mcp`, `fastmcp`,
+  `awswrangler` not found).
 - **CLI tests.** typer colours its errors in GitHub Actions, which splits text with
   ANSI codes. Strip them before matching, as `tests/test_cli.py` does.
 - **The `gds-idea` package index is `explicit = true`.** Only the packages named in
@@ -862,9 +832,13 @@ what you don't need.
 - A task reaches Neptune on 8182, and `GetEngineStatus` works.
 - CI builds the x86_64 image and deploys the stack on a merge to `dev`.
 - Every `dia pipeline tasks` command, and `--remote --no-wait`.
+- On a laptop against the real dev bucket and ledger: `dia pipeline text` (section 2). The narrowed session
+  reads the documents and is denied everything else.
 
 **Unverified**
 
+- `dia pipeline text` as a task (section 2.3): the task role has never read GATS through the narrowed session
+  or written the text-extracted bucket and ledger from a task.
 - `source gats_business_cases` in preflight, after #78 (see section 1).
 - The Neptune read, write and delete action names in `stacks/pipeline_task.py`
   (`ReadDataViaQuery`, `WriteDataViaQuery`, `DeleteDataViaQuery`). Only

@@ -7,7 +7,7 @@ pipeline/models.py) to output/<source_name>/<key>.json locally
 so output lives in nested paths, not a flat directory — listing must be
 recursive.
 
-There's no cheap "list without loading" step here, unlike DocumentSource:
+There's no cheap "list without loading" step here, unlike a bucket listing:
 each output's `version` field lives inside the JSON body, not in filesystem/
 S3 object metadata, so listing requires reading every file's content anyway.
 """
