@@ -9,8 +9,9 @@ import pytest
 from llama_index.core.schema import TextNode
 from moto import mock_aws
 
+from dia.chunking.embedder import EmbeddingFailure
 from dia.config import ChunkingConfig
-from dia.pipeline.chunk_stage import DocumentEmbeddingError, run_chunk_stage
+from dia.pipeline.chunk_stage import ChunkRunOptions, run_chunk_stage
 from dia.pipeline.models import TextExtractionOutput
 from dia.pipeline.text_reader import TextOutputMissingError, read_text_output
 from dia.pipeline_ledger import LedgerRecord, LocalLedger, Stage, Status
@@ -29,7 +30,7 @@ def _vector(text: str) -> list[float]:
 
 
 class Embedder:
-    """Fake model: records what it was asked, and can fail on one text."""
+    """Fake model: records what it was asked, and rejects the texts that contain `fail_on`."""
 
     def __init__(self, fail_on: str | None = None):
         self.calls: list[list[str]] = []
@@ -37,9 +38,10 @@ class Embedder:
 
     def __call__(self, texts):
         self.calls.append(list(texts))
-        if self.fail_on and any(self.fail_on in t for t in texts):
-            raise DocumentEmbeddingError("a window is over the limit")
-        return [_vector(t) for t in texts]
+        return [
+            EmbeddingFailure("a window is over the limit") if self.fail_on and self.fail_on in t else _vector(t)
+            for t in texts
+        ]
 
     @property
     def windows(self) -> int:
@@ -110,7 +112,7 @@ def _run(world, ledger, writer, embedder=None, **options):
         embeddings_model=MODEL,
         code_version="chunk-1",
         read_output=world.read,
-        **options,
+        options=ChunkRunOptions(**options),
     )
 
 
@@ -183,7 +185,9 @@ def test_the_newest_document_goes_first_and_limit_counts_attempts(world, ledger,
 
 def test_limit_must_be_at_least_one(world, ledger, writer):
     with pytest.raises(ValueError, match="limit"):
-        _run(world, ledger, writer, limit=0)
+        ChunkRunOptions(limit=0)
+    with pytest.raises(ValueError, match="documents_per_embed"):
+        ChunkRunOptions(documents_per_embed=0)
 
 
 def test_failed_text_records_are_ignored(world, ledger, writer):
@@ -230,7 +234,7 @@ def test_a_document_that_cannot_be_embedded_is_recorded_failed_and_the_run_goes_
     summary = _run(world, ledger, writer, Embedder(fail_on="BAD"))
 
     assert summary.done == 1
-    assert summary.failed == [("files/bad.pdf", "DocumentEmbeddingError: a window is over the limit")]
+    assert summary.failed == [("files/bad.pdf", "EmbeddingFailure: a window is over the limit")]
     record = _chunk_records(ledger)[("files/bad.pdf", NEW)]
     assert (record.status, record.reason) == (Status.FAILED, "a window is over the limit")
     assert f"{SOURCE}/files/bad.pdf.json" not in writer.written
@@ -283,7 +287,7 @@ def test_records_are_saved_after_each_document(world, ledger, writer):
         return [_vector(t) for t in texts]
 
     with pytest.raises(RuntimeError):
-        _run(world, ledger, writer, embed_then_stop)
+        _run(world, ledger, writer, embed_then_stop, documents_per_embed=1)
 
     assert set(_chunk_records(ledger)) == {("files/a.pdf", NEW)}
 
@@ -360,3 +364,79 @@ class TestReadTextOutput:
 def test_an_s3_location_needs_a_client():
     with pytest.raises(ValueError, match="S3 client"):
         read_text_output("s3://out/src/a.json")
+
+
+class TestGroups:
+    """The windows of a group of documents go to `embed` in one call."""
+
+    def _three_documents(self, world):
+        for name, version in (
+            ("a", "2026-11-03T00:00:00Z"),
+            ("b", "2026-11-02T00:00:00Z"),
+            ("c", "2026-11-01T00:00:00Z"),
+        ):
+            world.add(f"files/{name}.pdf", version)
+
+    def test_one_call_holds_every_documents_windows(self, world, ledger, writer):
+        self._three_documents(world)
+        embedder = Embedder()
+
+        summary = _run(world, ledger, writer, embedder, documents_per_embed=10)
+
+        assert (summary.done, summary.embed_calls, summary.windows) == (3, 1, 36)
+        assert [len(c) for c in embedder.calls] == [36]
+
+    def test_a_smaller_group_means_more_calls(self, world, ledger, writer):
+        self._three_documents(world)
+        embedder = Embedder()
+
+        summary = _run(world, ledger, writer, embedder, documents_per_embed=2)
+
+        assert (summary.done, summary.embed_calls) == (3, 2)
+        assert [len(c) for c in embedder.calls] == [24, 12]
+
+    def test_each_document_gets_its_own_windows_back(self, world, ledger, writer):
+        world.add("files/a.pdf", NEW, text="".join(f"Alpha sentence {i} here. " for i in range(8)))
+        world.add("files/b.pdf", OLD, text="".join(f"Bravo sentence {i} here. " for i in range(8)))
+
+        _run(world, ledger, writer, documents_per_embed=10)
+
+        for name, word in (("a", "Alpha"), ("b", "Bravo")):
+            chunks = writer.written[f"{SOURCE}/files/{name}.pdf.json"]["chunks"]
+            assert all(word in c["text"] for c in chunks)
+            assert not any(("Bravo" if word == "Alpha" else "Alpha") in c["text"] for c in chunks)
+
+    def test_one_bad_document_does_not_fail_the_others_in_its_group(self, world, ledger, writer):
+        world.add("files/bad.pdf", NEW, text=TEXT.replace("number 0", "number BAD"))
+        world.add("files/good.pdf", OLD)
+
+        summary = _run(world, ledger, writer, Embedder(fail_on="BAD"), documents_per_embed=10)
+
+        assert (summary.done, [k for k, _ in summary.failed], summary.embed_calls) == (1, ["files/bad.pdf"], 1)
+
+    def test_documents_with_no_windows_make_no_call(self, world, ledger, writer):
+        world.add("files/a.pdf")
+        embedder = Embedder()
+
+        summary = run_chunk_stage(
+            source=SOURCE,
+            text_records=world.records,
+            ledger=ledger,
+            writer=writer,
+            output_root="s3://chunks",
+            embed=embedder,
+            config=ChunkingConfig(use_semantic_splitting=False),
+            embeddings_model=MODEL,
+            code_version="chunk-1",
+            read_output=world.read,
+        )
+
+        assert (summary.done, summary.embed_calls, embedder.calls) == (1, 0, [])
+
+    def test_an_embedder_that_returns_the_wrong_number_of_results_stops_the_run(self, world, ledger, writer):
+        world.add("files/a.pdf")
+
+        with pytest.raises(RuntimeError, match="results for"):
+            _run(world, ledger, writer, lambda texts: [])
+
+        assert _chunk_records(ledger) == {}

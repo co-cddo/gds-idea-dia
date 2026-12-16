@@ -4,17 +4,20 @@ import io
 import json
 import threading
 
+import boto3
 import pytest
 from botocore.exceptions import ClientError
+from moto import mock_aws
 
-from dia.chunking.embedder import DocumentEmbeddingError, TitanEmbedder
+from dia.chunking.embedder import BatchEmbedder, EmbeddingFailure, TitanEmbedder
+from dia.embeddings import BatchEmbeddingJobError
 
 
 def _error(code: str, message: str = "boom") -> ClientError:
     return ClientError({"Error": {"Code": code, "Message": message}}, "InvokeModel")
 
 
-class FakeBedrock:
+class FakeRuntime:
     def __init__(self, fail: dict[str, Exception] | None = None):
         self.fail = fail or {}
         self.calls: list[dict] = []
@@ -29,43 +32,130 @@ class FakeBedrock:
         return {"body": io.BytesIO(json.dumps({"embedding": [float(len(text))]}).encode())}
 
 
-def test_each_text_is_one_call_and_the_order_is_kept():
-    bedrock = FakeBedrock()
+class TestTitanEmbedder:
+    def test_each_text_is_one_call_and_the_order_is_kept(self):
+        runtime = FakeRuntime()
 
-    vectors = TitanEmbedder(bedrock, model_id="the-model")(["a", "bbb", "cc"])
+        vectors = TitanEmbedder(runtime, model_id="the-model")(["a", "bbb", "cc"])
 
-    assert vectors == [[1.0], [3.0], [2.0]]
-    assert sorted(c["text"] for c in bedrock.calls) == ["a", "bbb", "cc"]
-    assert {c["modelId"] for c in bedrock.calls} == {"the-model"}
+        assert vectors == [[1.0], [3.0], [2.0]]
+        assert sorted(c["text"] for c in runtime.calls) == ["a", "bbb", "cc"]
+        assert {c["modelId"] for c in runtime.calls} == {"the-model"}
+
+    def test_no_texts_make_no_calls(self):
+        runtime = FakeRuntime()
+
+        assert TitanEmbedder(runtime, model_id="m")([]) == []
+        assert runtime.calls == []
+
+    def test_calls_run_in_several_threads(self):
+        runtime = FakeRuntime()
+
+        TitanEmbedder(runtime, model_id="m", concurrency=4)([f"text {i}" for i in range(40)])
+
+        assert len(runtime.threads) > 1
+
+    def test_an_invalid_text_is_a_failure_in_its_place_and_the_others_are_embedded(self):
+        runtime = FakeRuntime({"bad": _error("ValidationException", "Too many input tokens")})
+
+        results = TitanEmbedder(runtime, model_id="m")(["ok", "bad", "fine"])
+
+        assert results == [[2.0], EmbeddingFailure("Too many input tokens"), [4.0]]
+
+    @pytest.mark.parametrize("code", ["ThrottlingException", "ExpiredTokenException", "AccessDeniedException"])
+    def test_any_other_error_is_not_hidden(self, code):
+        runtime = FakeRuntime({"x": _error(code)})
+
+        with pytest.raises(ClientError) as raised:
+            TitanEmbedder(runtime, model_id="m")(["x"])
+
+        assert raised.value.response["Error"]["Code"] == code
 
 
-def test_no_texts_make_no_calls():
-    bedrock = FakeBedrock()
-
-    assert TitanEmbedder(bedrock, model_id="m")([]) == []
-    assert bedrock.calls == []
+BUCKET = "test-batch-bucket"
 
 
-def test_calls_run_in_several_threads():
-    bedrock = FakeBedrock()
+class FakeBedrock:
+    """Completes every job at once, and writes the output Bedrock would, from `vectors`."""
 
-    TitanEmbedder(bedrock, model_id="m", concurrency=4)([f"text {i}" for i in range(40)])
+    def __init__(self, s3, vectors, *, status="Completed", errors=()):
+        self.s3, self.vectors, self.status, self.errors = s3, vectors, status, set(errors)
+        self.jobs: list[dict] = []
 
-    assert len(bedrock.threads) > 1
+    def create_model_invocation_job(self, **kwargs):
+        self.jobs.append(kwargs)
+        in_key = kwargs["inputDataConfig"]["s3InputDataConfig"]["s3Uri"].removeprefix(f"s3://{BUCKET}/")
+        out_prefix = kwargs["outputDataConfig"]["s3OutputDataConfig"]["s3Uri"].removeprefix(f"s3://{BUCKET}/")
+        lines = self.s3.get_object(Bucket=BUCKET, Key=in_key)["Body"].read().decode().splitlines()
+        rows = []
+        for row in map(json.loads, lines):
+            text = row["modelInput"]["inputText"]
+            if row["recordId"] in self.errors:
+                rows.append({"recordId": row["recordId"], "error": "too long"})
+            else:
+                rows.append({"recordId": row["recordId"], "modelOutput": {"embedding": self.vectors(text)}})
+        body = "\n".join(json.dumps(r) for r in reversed(rows)).encode()
+        self.s3.put_object(Bucket=BUCKET, Key=f"{out_prefix}input.jsonl.out", Body=body)
+        return {"jobArn": f"arn:job/{len(self.jobs)}"}
+
+    def get_model_invocation_job(self, jobIdentifier):  # noqa: N803 - boto3's kwarg name
+        return {"status": self.status, "message": "model unavailable"}
 
 
-def test_an_invalid_text_is_a_document_error():
-    bedrock = FakeBedrock({"bad": _error("ValidationException", "Too many input tokens")})
+@pytest.fixture
+def s3():
+    with mock_aws():
+        client = boto3.client("s3", region_name="eu-west-2")
+        client.create_bucket(Bucket=BUCKET, CreateBucketConfiguration={"LocationConstraint": "eu-west-2"})
+        yield client
 
-    with pytest.raises(DocumentEmbeddingError, match="Too many input tokens"):
-        TitanEmbedder(bedrock, model_id="m")(["ok", "bad"])
+
+def _batch_embedder(s3, bedrock) -> BatchEmbedder:
+    return BatchEmbedder(
+        bedrock_client=bedrock,
+        s3_client=s3,
+        model_id="m",
+        role_arn="arn:role",
+        bucket=BUCKET,
+        key_prefix="chunking/src",
+        poll_interval_seconds=0,
+    )
 
 
-@pytest.mark.parametrize("code", ["ThrottlingException", "ExpiredTokenException", "AccessDeniedException"])
-def test_any_other_error_is_not_hidden(code):
-    bedrock = FakeBedrock({"x": _error(code)})
+class TestBatchEmbedder:
+    def test_embeds_every_text_in_order_with_one_padded_job(self, s3):
+        bedrock = FakeBedrock(s3, lambda text: [float(len(text))])
+        embedder = _batch_embedder(s3, bedrock)
 
-    with pytest.raises(ClientError) as raised:
-        TitanEmbedder(bedrock, model_id="m")(["x"])
+        results = embedder(["a", "bbb", "cc"])
 
-    assert raised.value.response["Error"]["Code"] == code
+        assert results == [[1.0], [3.0], [2.0]]
+        assert (embedder.jobs, embedder.padding, len(bedrock.jobs)) == (1, 97, 1)
+
+    def test_counts_add_up_over_calls(self, s3):
+        embedder = _batch_embedder(s3, FakeBedrock(s3, lambda text: [1.0]))
+
+        embedder(["a"] * 10)
+        embedder(["b"] * 150)
+
+        assert (embedder.jobs, embedder.padding) == (2, 90)
+
+    def test_a_record_the_model_rejects_is_a_failure_in_its_place(self, s3):
+        embedder = _batch_embedder(s3, FakeBedrock(s3, lambda text: [1.0], errors={"1"}))
+
+        results = embedder(["a", "b", "c"])
+
+        assert results[0] == [1.0] and results[2] == [1.0]
+        assert isinstance(results[1], EmbeddingFailure) and "too long" in results[1].reason
+
+    def test_a_failed_job_stops_the_run(self, s3):
+        embedder = _batch_embedder(s3, FakeBedrock(s3, lambda text: [1.0], status="Failed"))
+
+        with pytest.raises(BatchEmbeddingJobError, match="model unavailable"):
+            embedder(["a"])
+
+    def test_no_texts_start_no_job(self, s3):
+        bedrock = FakeBedrock(s3, lambda text: [1.0])
+
+        assert _batch_embedder(s3, bedrock)([]) == []
+        assert bedrock.jobs == []
