@@ -326,6 +326,10 @@ exactly as today; they're expected to follow the same pattern in later, separate
 
 ## Stage 1 structure
 
+> **Historical.** This is the original build plan. Athena and knowledge base search have since
+> moved to the AgentCore gateway (Decision 10), so the tool counts and file lists below are out
+> of date.
+
 **Status: steps 1-9 below are done (on `dev`).** Only step 10 (CLI wiring) remains -
 see "Stage 1b - CLI wiring (PR2)" further down for the detailed breakdown of what
 that step actually involves.
@@ -337,7 +341,7 @@ gds-idea-dia/
 │   ├── config.py                  # existing pipeline config — untouched
 │   ├── agent/
 │   │   ├── __init__.py
-│   │   ├── config.py               # pydantic-settings: model id, Athena DB/workgroup names, KB secret names, mcp_port  [done]
+│   │   ├── config.py               # pydantic-settings: model id, gateway name, secret names, mcp_port  [done]
 │   │   ├── patches/
 │   │   │   ├── __init__.py         # apply_all()  [done, not yet called anywhere — PR1 wires this in]
 │   │   │   ├── search_result.py    # ISO-timestamp fix  [done]
@@ -350,9 +354,9 @@ gds-idea-dia/
 │   │   │   ├── retrieval_modes.py  # update_tool_params(), mode text, filter builders  [done]
 │   │   │   └── tools/
 │   │   │       ├── __init__.py     # gains register_all_tools()  [PR1]
-│   │   │       ├── athena.py       # [done]
+│   │   │       ├── athena.py       # [removed: served by the gateway]
 │   │   │       ├── graph.py        # [done]
-│   │   │       ├── knowledge_base.py  # [done]
+│   │   │       ├── knowledge_base.py  # [removed: served by the gateway]
 │   │   │       └── web_search.py   # [done]
 │   │   ├── prompts/                # [done]
 │   │   ├── agents.py                # make_model(), make_agent(), per-prompt factories  [done, but missing imports for 10 prompt functions — PR1 fixes this]
@@ -397,7 +401,8 @@ path.
    `F821`/`F822` - remove that ignore once fixed).
 2. **`mcp/tools/__init__.py`** - add `register_all_tools(mcp_server)`, calling
    `athena.register()`, `graph.register()`, `knowledge_base.register()`,
-   `web_search.register()`.
+   `web_search.register()`. (Historical: Athena and KB search have since moved to the
+   gateway, so only `graph` and `web_search` are registered now.)
 3. **`mcp/server.py`** - `build_mcp_server()` calls `register_all_tools(server)` before
    returning, so the finished server exposes `default_` (1) + Athena (3) + graph-timeout
    helper (1) + KB search (5) + web search (1) = **11 tools across the 4 registered

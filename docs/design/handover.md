@@ -42,8 +42,8 @@ State when this was written, with `dev` at #88 (the pipeline ledger, step 9). Ch
   data source. A dev KB that reads the GATS bucket (declared, not deployed) is
   cross-account, so the prod bucket's policy must allow the KB role first. Deploying
   creates empty KBs: upload the documents and sidecars, then start an ingestion job
-  per data source. The `dia-kb-arns` secret is not written from CDK; its values are
-  set by hand, so the KB IDs are stack outputs for now. Plan:
+  per data source. The `dia-kb-arns` secret is not written from CDK and **nothing reads it any more** (the agent
+  gets its KBs from the gateway), so the KB IDs are stack outputs only. Plan:
   `docs/knowledge-bases-plan.md`.
   **A source key is permanent.** It sets the KB's name, its index and data source
   names, and the construct IDs. Renaming one replaces the KB, role and data source
@@ -219,7 +219,8 @@ State when this was written, with `dev` at #88 (the pipeline ledger, step 9). Ch
   `other-reports`). Each call returns up to 5 passages and there is no `top_k` (it was 10). Not checked:
   that the gateway's knowledge base IDs match the ones in the old secret. The secret itself is still
   deployed by CDK; remove it in a later infra PR. **Not yet moved:** the other templates' own SQL and KB
-  sections (`*_athena_queries`, `kb_search_*` in `query_templates.py`, `GATS_*`, `templates/dbr.py`) still
+  sections (`*_athena_queries`, `GATS_*`, `templates/dbr.py`, and `kb_search_*` in `query_templates.py`,
+  `ai_transformation.py`, `graph_cost_aware.py` and `sovereign_stack.py`) still
   name the old tools and tables and are broken until they move to skills. **Still local:** graph search
   (`default_`), `wait_after_timeout` and `web_search_gov`.
 

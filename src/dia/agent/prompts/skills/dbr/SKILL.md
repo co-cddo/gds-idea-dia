@@ -78,6 +78,7 @@ A DBR covers seven core domains. Your investigation must produce findings across
 - For major programmes, suppliers, and issues: query NAO / PAC material
   (`nao-reports___retrieve`)
 - For efficiency savings and SR27 plans: `efficiency-reports-26___retrieve`
+- For other reports and presentations across government: `other-reports___retrieve`
 
 **PHASE 4 - Athena:**
 - Quantify contract value, spend by category, GATS pipeline, risk, GMPP confidence, and

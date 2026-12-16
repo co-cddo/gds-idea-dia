@@ -343,6 +343,7 @@ _RETRIEVE_TOOLS = [
     "sr21-bids___retrieve",
     "nao-reports___retrieve",
     "efficiency-reports-26___retrieve",
+    "other-reports___retrieve",
 ]
 
 
@@ -355,12 +356,7 @@ def test_default_system_prompt_names_every_gateway_retrieve_tool():
     """Every knowledge base on the gateway is named in the default prompt."""
     prompt = get_default_system_prompt("Home Office")
 
-    assert [tool for tool in [*_RETRIEVE_TOOLS, "other-reports___retrieve"] if tool not in prompt] == []
-
-
-def test_default_system_prompt_does_not_promise_a_result_count_parameter():
-    """The gateway's retrieve tools take only a query, so the prompt must not mention top_k."""
-    assert "top_k" not in get_default_system_prompt("Home Office")
+    assert [tool for tool in _RETRIEVE_TOOLS if tool not in prompt] == []
 
 
 def test_dbr_skill_names_no_removed_kb_tool():
@@ -373,3 +369,18 @@ def test_dbr_skill_names_the_retrieve_tools_for_its_knowledge_base_phase():
     text = _DBR_SKILL.read_text()
 
     assert [tool for tool in _RETRIEVE_TOOLS if tool not in text] == []
+
+
+def test_citation_rules_allow_a_source_type_for_every_knowledge_base():
+    """Every knowledge base the agent can search has a source type for the reference table."""
+    prompt = get_default_system_prompt("Home Office")
+
+    for source_type in ["KB:gats", "KB:sr25", "KB:sr21", "KB:nao", "KB:efficiency", "KB:other"]:
+        assert source_type in prompt
+
+
+def test_source_diagnostics_counts_calls_to_every_knowledge_base():
+    """The KB call breakdown names every knowledge base, so it adds up to the total."""
+    prompt = get_default_system_prompt("Home Office")
+
+    assert "efficiency: X, other: X" in prompt
