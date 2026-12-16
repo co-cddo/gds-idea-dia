@@ -403,8 +403,14 @@ steps below.
 Each is a `dia pipeline <stage>` command, run locally and as a task. Plan each in
 detail when its turn comes, using the real output of the stage before it.
 
-- [ ] 12. **Chunk**, from the design in ADR 0001 and the graph extraction plan on the
-  `graph-chunking` branch (#53), rewritten small.
+- [ ] 12. **Chunk**, planned in `docs/plans/chunk-stage.md` in four slices, from the design in
+  ADR 0001 and #53, rewritten small. Each slice is a runnable `dia pipeline chunk`.
+  - [ ] 12a. A local run, end to end: semantic splitting split at the embedding step, toolkit
+    IDs, one JSON output per document, on-demand Titan embeddings. Built; the real run is to do.
+  - [ ] 12b. Remote runs with a Bedrock batch job, padded to 100 records: the `chunks` bucket,
+    Bedrock permissions, `--remote`.
+  - [ ] 12c. Surviving a stopped task: a `submitted` ledger record plus an S3 manifest per job.
+  - [ ] 12d. Cost and scale: `--estimate`, long windows cut down, `--departments`.
 - [ ] 13. **Propositions** and 14. **topics**: Bedrock batch inference, padded to 100
   records, with job state in the ledger and the cost estimate option. Needs Bedrock
   access on the task role.

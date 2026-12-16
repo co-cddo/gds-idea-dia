@@ -232,7 +232,34 @@ State when this was written, with `dev` at #88 (the pipeline ledger, step 9). Ch
   new modules (`TASK_MODULES`, including `dia.extractors`, which proves `pdfplumber` and `python-docx`
   are in the image). **Not done yet:** the deletions listed in the plan (a later PR), and a real run as a task.
 
-**Not started:** every stage after the text stage.
+- **The chunk stage, slice 1 (`dia pipeline chunk`, step 12; local only).** Planned in
+  `docs/plans/chunk-stage.md` (four slices; this is the first). Built and tested with fakes, **not yet run
+  against real Bedrock**: the first real run (`dia pipeline text --limit 2`, then `dia pipeline chunk --limit 2
+  --input local`) is still to do and its numbers belong here. What exists:
+  - `dia.chunking.semantic`: `windows(text, config)` and `replay(split, vectors, config)`, which cut
+    llama_index's semantic splitter in two at the embedding step, so many documents' windows can share one
+    batch job later. A parity test checks the chunks equal llama_index's own, so an upgrade that changes the
+    private methods it calls fails a test. `use_semantic_splitting=False` is honoured (the pieces are the
+    chunks, nothing is embedded).
+  - `dia.chunking.nodes.build_chunks`: toolkit IDs (`IdRewriter`: `aws::` content hashes, so the same text
+    and metadata give the same IDs), bookkeeping keys hidden from the LLM and embeddings, and
+    `add_versioning_info(id_fields=["key"])` so load (step 16) can supersede an old version of a document.
+    `extracted_at` and `code_version` are left out of the metadata so re-extracting unchanged text keeps the
+    IDs. The text's `version` is in the IDs, so a re-uploaded file is a new version.
+  - `dia.chunking.embedder.TitanEmbedder`: on-demand Titan calls, 8 at a time. A `ValidationException`
+    (for example a window over 8,192 tokens) fails that document; any other error stops the run.
+  - `dia.pipeline.chunk_stage.run_chunk_stage` and `ChunkOutput`: the output is one JSON per document at
+    `{source}/{key}.json` (locally `./output/chunks/`) with `key`, `version`, `source_name`, `settings`
+    (`ChunkingConfig.fingerprint`), `code_version`, `chunked_at` and `chunks` (`TextNode.to_dict()`). The
+    pending documents are the text stage's done records minus this stage's; the newest go first and `--limit`
+    counts attempts. The ledger is saved after each document. **A text record with no `output_location` is
+    skipped and not recorded: the legacy import made all of dev's 5,888, so only documents the new text stage
+    has done can be chunked.**
+  - Known limits: every window is one Bedrock call (about 12 s a document); a window over the token limit
+    fails its document (slice 4 cuts it down); the stored settings fingerprint is not compared with anything
+    yet; no `--remote` (slice 2) and no `--departments` (slice 4).
+
+**Not started:** every stage after the chunk stage (propositions, topics, validate, embed, load).
 
 **Old code still in the repo.** The rest of `src/dia` is the first build: `extract-text`
 and its runner, `sources/known.py`, `DataSource`, the `metadata` package, the old
@@ -251,7 +278,9 @@ Follow section 7 of the spec. In short, the order is:
 4. **S3 reader and the text stage** (`dia pipeline text`), which delete `known.py`, `DataSource`,
    `extract-text` and the old metadata package. **The new code is built (#91, #92, #89, #90); next
    are a real run in dev (`--limit 3` locally, then `--remote --limit 10`) and the deletions PR. The plan is below.**
-5. **Chunk, propositions, topics, validate, embed, load**, then check the result with
+5. **Chunk (step 12): slice 1 is built, see section 1. Next: the real local run, then slice 2 (remote, with
+   a Bedrock batch job), slice 3 (surviving a stopped task) and slice 4 (cost and scale), all in
+   `docs/plans/chunk-stage.md`.** Then propositions, topics, validate, embed, load, and check the result with
    the agent.
 
 Then harden the ledger and CLI, and scale up to all of GATS and the other sources.
@@ -328,9 +357,9 @@ ledger only after its output is written (the order rule in section 1).
    `DynamoLedger.record` sends 25 at a time without a transaction, so a crash can leave part of a
    batch recorded. That is safe, because those outputs are already written.
 
-**Output.** Keep the `TextExtractionOutput` shape (`dia.pipeline.models`): the graph adapter and source
-read it, and chunking (step 12) comes next. `to_document` is in `pipeline/graph_extraction_adapter.py`,
-not in `models.py`; it leaves `metadata` visible to the LLM and hides the bookkeeping keys.
+**Output.** Keep the `TextExtractionOutput` shape (`dia.pipeline.models`): the chunk stage reads it
+(`dia.pipeline.text_reader`). `metadata` stays visible to the LLM and the bookkeeping keys are hidden
+(`dia.chunking.nodes`).
 - `metadata` is the label's fields, `sidecar.model_dump(mode="json", exclude_none=True)`, so a missing
   field is left out and never `null` (as in the label file).
 - `date` is **ISO** (`2026-11-24`), set from `sidecar.date.isoformat()`, because the label's number
@@ -546,13 +575,11 @@ NAO, the DIA documents) now point at new, **empty** buckets of ours. Their KBs a
 deployed, so nothing breaks, but the documents must be copied in before they are
 (#64).
 
-**#53, the chunking draft.** About 3,500 lines, untouched since September. The design
-is on the `graph-chunking` branch: `docs/adr/0001-lower-level-graphrag-toolkit-usage.md`
-and `docs/plans/graph-extraction-stage.md`. The ADR says to drive the toolkit's batch
-extractors directly and persist chunks. The plan lists open questions, mainly where
-batch job state lives. Use it as the reference when you reach the chunk stage; the
-code is better rewritten small than merged as it is. Whether to split it up or close
-it is your call. The `graph-extraction-runner` branch is abandoned.
+**#53, the chunking draft: replaced.** Its ADR (`docs/adr/0001-...`) and its extraction plan
+(`docs/plans/graph-extraction-stage.md`, for steps 13 and 14) are now on `dev`, each with a note on what is
+superseded. Its code was rewritten small as the chunk stage, so #53 can be closed and the `graph-chunking`
+branch deleted once steps 13 and 14 no longer need it for reference. The `graph-extraction-runner` branch
+is abandoned.
 
 **Issues**
 
