@@ -283,7 +283,7 @@ extractor fix #90 and the text stage, step 10). The chunk stage's first slice is
   `docs/plans/chunk-stage.md` (four slices; this is the first). Built and tested with fakes, **not yet run
   against real Bedrock**: the first real run (`dia pipeline text --limit 2`, then `dia pipeline chunk --limit 2
   --input local`) is still to do and its numbers belong here. What exists:
-  - `dia.chunking.semantic`: `windows(text, config)` and `replay(split, vectors, config)`, which cut
+  - `dia.chunking.semantic`: `build_windows(text, config)` and `replay(split, vectors, config)`, which cut
     llama_index's semantic splitter in two at the embedding step, so many documents' windows can share one
     batch job later. A parity test checks the chunks equal llama_index's own, so an upgrade that changes the
     private methods it calls fails a test. `use_semantic_splitting=False` is honoured (the pieces are the

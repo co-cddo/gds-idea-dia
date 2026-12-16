@@ -34,7 +34,7 @@ llama_index's `SemanticSplitterNodeParser` does one document in one call: senten
 then windows, then an embedding call per window, then distances, then cuts. We cut that
 in two at the network step, so one job can hold the windows of many documents:
 
-- `windows(text)`: everything before the embedding. A window is a sentence plus
+- `build_windows(text)`: everything before the embedding. A window is a sentence plus
   `buffer_size` neighbours on each side. Local, no network.
 - `replay(doc, vectors)`: everything after. It takes the distance between neighbouring
   windows (`1 - cosine similarity`), cuts where it is above the 97th percentile, and
@@ -120,7 +120,7 @@ Each slice is one PR, leaves `dia pipeline chunk` runnable, and removes the old 
 replaces. Each ends with a real run, whose numbers go in the handover.
 
 1. **A local chunk run, end to end.** `dia pipeline chunk --limit N [--input]
-   [--ignore-ledger] [--retry-failed]`, local only, with on-demand embeddings. `windows`
+   [--ignore-ledger] [--retry-failed]`, local only, with on-demand embeddings. `build_windows`
    and `replay`, the toolkit IDs, the output model, `run_chunk_stage`, and the ledger
    with `done` and `failed`. Removes `graph_extraction_adapter.py` and
    `graph_extraction_source.py` if nothing else needs them; closes #53.
