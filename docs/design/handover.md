@@ -203,9 +203,17 @@ State when this was written, with `dev` at #88 (the pipeline ledger, step 9). Ch
   not support. Revisit when either moves. Strands starts MCP clients when the `Agent` is built and
   keeps them open (a thread and a session each) until `agent.cleanup()`; nothing calls it, which is
   fine for the one-shot CLI and needs fixing before the agent runs in a long-lived process.
-  **Still local:** graph search (`default_`), `wait_after_timeout` and `web_search_gov`. The Athena and
-  knowledge base tools move to the gateway in the next two PRs (default template and DBR skill only);
-  the other prompt templates still name the old tools and are broken until their own PR.
+  **Athena is on the gateway.** The local Athena tools, their settings and `awswrangler` are removed.
+  The agent now uses `<dataset>___read_sql` then `<dataset>___run_sql` for `gats-assurance`, `contracts`,
+  `gmpp`, `service-assessments`, `workforce-commission` and `digital-performance`. The default prompt and
+  the DBR skill tell it to read a dataset's notes first and no longer name tables or columns, so the
+  gateway's notes are the one place they live. Differences from the old tools: contracts come from
+  `taxonomised_contracts`, the workforce data has no pay or diversity columns, and each result is capped.
+  `ATHENA_SCHEMA_REFERENCE`, `SQL_HARD_RULES` and the common rules are shared fragments, so every template
+  now gets the new text. **Not yet moved:** the other templates' own SQL sections
+  (`*_athena_queries`, `GATS_*`, `templates/dbr.py`) still name the old tools and tables and are broken
+  until they move to skills. **Still local:** graph search (`default_`), `wait_after_timeout`,
+  `web_search_gov` and the `kb_search_*` tools (next PR).
 
 **Agreed, not built**
 

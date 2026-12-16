@@ -316,9 +316,11 @@ exactly as today; they're expected to follow the same pattern in later, separate
 - **Connection:** the gateway uses IAM (SigV4) inbound auth, so the agent signs its own requests
   (`dia.agent.gateway`). The gateway's tool names carry a `<source>___` prefix, so they do not clash
   with the local ones.
-- **Order:** PR 1 adds the client and the status check, with no behaviour change. PR 2 moves Athena and
-  PR 3 moves the knowledge bases, rewriting the `default` template and the `dbr` skill only. The other
-  templates are migrated with the skills work and are broken until then.
+- **Order:** PR 1 adds the client and the status check, with no behaviour change. PR 2 moves
+  Athena: the local tools are deleted, and `athena_schema.py` keeps a short gateway reference plus
+  the `GATS_*` blocks that `gats_query` still imports. PR 3 moves the knowledge bases, rewriting the
+  `default` template and the `dbr` skill only. The other templates are migrated with the skills work
+  and are broken until then.
 
 ---
 

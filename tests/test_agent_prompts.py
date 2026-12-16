@@ -1,5 +1,8 @@
 """Smoke + unit tests for dia.agent.prompts — system prompt templates and fragment helpers."""
 
+from pathlib import Path
+
+import dia.agent.prompts
 from dia.agent.prompts.fragments.common_rules import hard_gates
 from dia.agent.prompts.fragments.house_style import REPORT_HOUSE_STYLE
 from dia.agent.prompts.fragments.tools_and_sources import department_matching_rules
@@ -227,3 +230,106 @@ def test_dbr_output_card_embeds_uppercased_department_name():
 def test_dbr_output_card_default_department():
     result = dbr_output_card()
     assert "HOME OFFICE" in result
+
+
+# --- Athena tools: the default prompt and the DBR skill name the gateway's tools ---
+
+_REMOVED_ATHENA_NAMES = [
+    "list_athena_tables",
+    "get_table_schema",
+    "execute_sql",
+    "extracted_contracts",
+    "spend_controls_data_export",
+    "workforce_commision_26",
+    "service_assessments_snapshot20251217",
+]
+
+_DBR_SKILL = Path(dia.agent.prompts.__file__).parent / "skills" / "dbr" / "SKILL.md"
+
+
+def test_default_system_prompt_names_no_removed_athena_tool_or_table():
+    """The default prompt must not mention the deleted local Athena tools or their tables."""
+    prompt = get_default_system_prompt("Home Office")
+
+    assert [name for name in _REMOVED_ATHENA_NAMES if name in prompt] == []
+
+
+def test_default_system_prompt_names_the_gateway_sql_tools():
+    """The default prompt tells the agent to use the gateway's read_sql and run_sql tools."""
+    prompt = get_default_system_prompt("Home Office")
+
+    assert "<dataset>___read_sql" in prompt
+    assert "<dataset>___run_sql" in prompt
+
+
+def test_default_system_prompt_lists_every_gateway_dataset():
+    """Every dataset the gateway serves is named in the default prompt."""
+    prompt = get_default_system_prompt()
+
+    for dataset in [
+        "gats-assurance",
+        "contracts",
+        "gmpp",
+        "service-assessments",
+        "workforce-commission",
+        "digital-performance",
+    ]:
+        assert f"`{dataset}`" in prompt
+
+
+def test_default_system_prompt_leaves_department_matching_to_the_dataset_notes():
+    """Department-name rules come from each dataset's notes, not from a fixed LIKE table."""
+    assert "DEPARTMENT NAME MATCHING" not in get_default_system_prompt("Home Office")
+
+
+def test_default_system_prompt_limits_retries_of_a_failed_query():
+    """A failing query is retried at most three times, then reported."""
+    assert "at most 3 attempts" in get_default_system_prompt("Home Office")
+
+
+def test_dbr_skill_names_no_removed_athena_tool_or_table():
+    """The DBR skill must not mention the deleted local Athena tools or their tables."""
+    text = _DBR_SKILL.read_text()
+
+    assert [name for name in _REMOVED_ATHENA_NAMES if name in text] == []
+
+
+def test_dbr_skill_reads_a_dataset_before_running_sql_on_it():
+    """The skill names read_sql and run_sql, and read_sql comes first."""
+    text = _DBR_SKILL.read_text()
+
+    assert "___read_sql" in text
+    assert "___run_sql" in text
+    assert text.index("___read_sql") < text.index("___run_sql")
+
+
+def test_dbr_skill_covers_all_14_service_standard_points():
+    """The gateway's service assessments have 14 points, not the old 11."""
+    text = _DBR_SKILL.read_text()
+
+    assert "all 14 points" in text
+    assert "points_notmet" not in text
+
+
+def test_dbr_skill_counts_risk_levels_instead_of_averaging_them():
+    """GATS risk is a category (High, Medium, Low, Unspecified), so it can only be counted."""
+    text = _DBR_SKILL.read_text()
+
+    assert "number of cases at each risk level" in text
+    assert "average risk" not in text.lower()
+    assert "GATS Risk Score" not in text
+
+
+def test_dbr_skill_uses_the_combined_ipa_or_sro_gmpp_rating():
+    """Each GMPP project has an IPA or an SRO rating, so using one column alone misses most."""
+    text = _DBR_SKILL.read_text()
+
+    assert "given by either the IPA or the" in text
+    assert "IPA Rating" not in text
+
+
+def test_dbr_skill_names_no_table_columns_from_the_old_tools():
+    """Column names come from the gateway's notes, not from the skill."""
+    text = _DBR_SKILL.read_text()
+
+    assert [name for name in ["digital_spend_category", "points_notmet", "Project Name"] if name in text] == []

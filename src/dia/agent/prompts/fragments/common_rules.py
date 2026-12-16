@@ -102,13 +102,10 @@ COMMON_RULES = block(
       queries — do not start with KBs, Athena, or web search.
     - If a filtered graph mode returns blank, retry with a broader mode IMMEDIATELY before
       concluding data is absent.
-    - Always call `get_table_schema` before writing any SQL. Never assume column names.
-    - Athena: SELECT only. Never INSERT, UPDATE, DELETE, DROP, MERGE, or ALTER.
-    - LIMIT SQL results to 50 rows unless aggregating.
-    - Use LOWER() + LIKE with wildcards for ALL department / text matching. Never use
-      exact equality on names.
-    - Use TRY_CAST(REPLACE(REPLACE(<col>, ',', ''), '"', '') AS BIGINT) for formatted spend amounts.
-    - Use double quotes around hyphenated database / table / column names.
+    - Always call a dataset's `<dataset>___read_sql` tool before writing any SQL for it, and
+      follow the rules and notes it returns. Never assume column names.
+    - Athena: SELECT or WITH only. Never INSERT, UPDATE, DELETE, DROP, MERGE, or ALTER.
+    - Never join across datasets. Query each separately and reconcile in your analysis.
     - All financial figures must cite source and be formatted as £X,XXX,XXX in output.
     - Tag every factual claim with a source marker (see citation rules).
     - Never fabricate. State explicitly when a source returns nothing.
