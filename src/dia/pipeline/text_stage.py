@@ -34,6 +34,7 @@ from botocore.exceptions import ClientError
 
 from dia.extractors import content_type_for, get_extractor
 from dia.pipeline.models import TextExtractionOutput
+from dia.pipeline.text_reader import is_missing_key
 from dia.pipeline_ledger import LedgerRecord, PipelineLedger, Stage, pending
 from dia.sources.document_listing import list_prefix
 from dia.sources.gats_sidecars import choose_documents, read_labels, unmatched_departments
@@ -45,7 +46,6 @@ logger = logging.getLogger(__name__)
 
 BATCH_SIZE = 100
 WORKERS = 4
-_MISSING_KEY_CODES = {"NoSuchKey", "404"}
 
 
 def _read_sidecars(s3_client: Any, bucket: str, keys: Iterable[str], summary: TextRunSummary) -> dict[str, Sidecar]:
@@ -91,7 +91,7 @@ def _extract_and_write(
     try:
         content = s3_client.get_object(Bucket=location.bucket, Key=key)["Body"].read()
     except ClientError as error:
-        if error.response.get("Error", {}).get("Code") in _MISSING_KEY_CODES:
+        if is_missing_key(error):
             logger.warning("%s was deleted after it was listed", key)
             return None
         raise
