@@ -40,7 +40,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Document pipeline stages (extract-text, chunking, graph extraction, ...). The task image installs only this.
+# Document pipeline stages (the text stage, chunking, graph extraction, ...). The task image installs only this.
 pipeline = [
     "aioboto3>=13.0.0",
     "graphrag-lexical-graph>=3.19.1",
@@ -53,10 +53,10 @@ pipeline = [
 
 # The Department Intelligence Agent and its Word report output.
 agent = [
-    "awswrangler",
     "fastmcp>=2.14.1",
     "graphrag-lexical-graph>=3.19.1",
     "html-for-docx>=1.2.0",
+    "httpx>=0.27",
     "llama-index-vector-stores-opensearch>=0.6.2",
     "markdown>=3.10.3",
     "numpy<2",                          # pinned: blis (spacy, via graphrag-lexical-graph) requires numpy<2
@@ -114,7 +114,6 @@ select = [
 [tool.ruff.lint.per-file-ignores]
 # src/dia/agent/ is a mid-refactor scaffold (see src/dia/agent/docs/agent-refactor.md).
 "src/dia/agent/mcp/tools/knowledge_base.py" = ["F821"]
-"src/dia/agent/mcp/tools/athena.py" = ["F821"]
 # Deliberate SCREAMING_CASE for constant-like local values inside patch functions.
 "src/dia/agent/patches/entity_search.py" = ["N806"]
 "src/dia/agent/patches/retry.py" = ["N806"]

@@ -8,7 +8,7 @@ Adding a new document type:
     2. Add an entry to _CONFIGS with id_field and optionally chunking
 
 Adding a new source of an existing type:
-    See src/dia/sources/known.py — just one DataSource entry.
+    See src/dia/sources/definitions.py — just one entry in SOURCES.
 """
 
 from enum import StrEnum

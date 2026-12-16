@@ -192,7 +192,7 @@ class PipelineTaskStack(cdk.Stack):
         )
 
         # --- Task role permissions ---
-        # The old ledger table, until the old code that uses it (extract-text) and the table are removed.
+        # The old ledger table. Nothing uses it now: the grant goes when an infra PR drops the table.
         storage.ledger_table.grant_read_write_data(self.task_role)
         storage.pipeline_ledger_table.grant_read_write_data(self.task_role)
         for bucket in (

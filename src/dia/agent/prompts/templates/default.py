@@ -16,7 +16,6 @@ from dia.agent.prompts.fragments import (
     SOURCE_DIAGNOSTICS,
     SQL_HARD_RULES,
     default_required_graph_sequence,
-    department_matching_rules,
     hard_gates,
 )
 from dia.agent.prompts.fragments.utils import block, join_sections
@@ -52,7 +51,6 @@ def get_default_system_prompt(department_name: str = "") -> str:
         COMMON_TOOL_REFERENCE,
         COMMON_TOOLS_AND_SOURCES,
         GRAPH_MODES_REFERENCE,
-        department_matching_rules(),
         ATHENA_SCHEMA_REFERENCE,
         COMMON_INVESTIGATION_METHODOLOGY,
         default_required_graph_sequence(department_name, min_calls=settings.default_persona_min_graph_calls),

@@ -106,9 +106,7 @@ cost estimate show how many records were padding.
 
 - Pipeline commands live under `dia pipeline`: one per stage, plus `status`,
   `tasks`, `sources check` and `preflight`. The agent stays under `dia agent`,
-  so the two can each have commands of the same name. The existing
-  `extract-text` and `ledger` commands move under `pipeline` when they are
-  rewritten.
+  so the two can each have commands of the same name.
 - `dia pipeline preflight` is read-only and checks what the place it runs needs:
   - Everywhere: the account and phase, the runtime config, the ledger table,
     our buckets, and read access to the source data (through the cross-account
@@ -384,8 +382,8 @@ steps below.
     declared by the text stage (step 10), which is their first user.
   - A one-time script, `scripts/import_legacy_ledger.py`, marks the documents the old code put
     in the dev graph as done for every stage, from the old JSON ledger.
-- [ ] 10. **S3 reader and text stage** (`dia pipeline text`). The new code is built (PR 1); the
-  deletions below and a real run are not. Reads each document's
+- [ ] 10. **S3 reader and text stage** (`dia pipeline text`). The new code is built and the old
+  code it replaces is removed; a real run as a task is not. Reads each document's
   sidecar and adds its fields to the extracted text; a document with no sidecar is
   skipped and logged (and not recorded, so a later run picks it up once a label
   exists), and unsupported file types are counted and not recorded, so they become
@@ -394,7 +392,7 @@ steps below.
   session policy on `AssumeRole`: the shared role can read all of production, and a
   task's role-chained sessions last at most an hour). Removes `sources/known.py`,
   `DataSource`, the old runner, `extract-text`, the `metadata` package and the old
-  ledger.
+  ledger (done).
 - [ ] 11. **Powertools logging and metrics** (section 3.9), added to the stages as they
   are built.
 

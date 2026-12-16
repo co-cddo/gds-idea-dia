@@ -297,6 +297,33 @@ exactly as today; they're expected to follow the same pattern in later, separate
 
 ---
 
+## Decision 10: Data tools move to the AgentCore gateway
+
+**Considered:** keep every tool in the local MCP server, or move the ones the gateway can serve
+(`gds-idea-agentcore-gateway`) and keep the rest local.
+
+**Chose: move Athena and knowledge-base search to the gateway; keep the rest local for now.**
+
+- **Moves:** `list_athena_tables`, `get_table_schema` and `execute_sql` become
+  `<dataset>___read_sql` and `<dataset>___run_sql`; each `kb_search_*` becomes
+  `<name>___retrieve`. The gateway's notes replace `prompts/fragments/athena_schema.py`.
+  `taxonomised_contracts` replaces `extracted_contracts`, and the workforce data loses its pay and
+  EDI columns. Accepted.
+- **Stays local:** `default_` (graph search: graphrag-toolkit in-process against Neptune, reached by
+  the SSH tunnel), `wait_after_timeout` (only exists for `default_`) and `web_search_gov` (Tavily key
+  from Secrets Manager; the gateway has no web target). Moving these needs a graph Lambda in the VPC
+  and an API target with a credential provider.
+- **Connection:** the gateway uses IAM (SigV4) inbound auth, so the agent signs its own requests
+  (`dia.agent.gateway`). The gateway's tool names carry a `<source>___` prefix, so they do not clash
+  with the local ones.
+- **Order:** PR 1 adds the client and the status check, with no behaviour change. PR 2 moves
+  Athena: the local tools are deleted, and `athena_schema.py` keeps a short gateway reference plus
+  the `GATS_*` blocks that `gats_query` still imports. PR 3 moves the knowledge bases, rewriting the
+  `default` template and the `dbr` skill only. The other templates are migrated with the skills work
+  and are broken until then.
+
+---
+
 ## Stage 1 structure
 
 **Status: steps 1-9 below are done (on `dev`).** Only step 10 (CLI wiring) remains -
