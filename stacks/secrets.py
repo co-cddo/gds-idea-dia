@@ -1,4 +1,4 @@
-from aws_cdk import CfnOutput, SecretValue, Stack
+from aws_cdk import CfnOutput, Stack
 from aws_cdk import (
     aws_secretsmanager as secretsmanager,
 )
@@ -13,21 +13,7 @@ class SecretsStack(Stack):
     def __init__(self, scope: Construct, construct_id: str, *, config: AppConfig, **kwargs) -> None:
         super().__init__(scope, construct_id, **kwargs)
 
-        # --- Agent secrets (tavily, endpoints, kb arn) ---
-
-        self.kb_arns = secretsmanager.Secret(
-            self,
-            "KnowledgeBasesArns",
-            secret_name=config.kb_arns,
-            description="Bedrock Knowledge Base ARNs",
-            secret_object_value={
-                "kb_gats_business_cases": SecretValue.unsafe_plain_text(""),
-                "kb_sr25_bids": SecretValue.unsafe_plain_text(""),
-                "kb_sr21_bids": SecretValue.unsafe_plain_text(""),
-                "kb_nao_reports": SecretValue.unsafe_plain_text(""),
-                "kb_efficiency_reports": SecretValue.unsafe_plain_text(""),
-            },
-        )
+        # --- Agent secrets (tavily, endpoints) ---
 
         self.tavily_secret = secretsmanager.Secret(
             self,

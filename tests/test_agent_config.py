@@ -1,6 +1,5 @@
 """Tests for dia.agent.config — Settings secret resolution."""
 
-import json
 from unittest.mock import patch
 
 from dia.agent.config import Settings
@@ -59,46 +58,6 @@ def test_resolve_secret_cache_is_per_instance(mock_get_secret):
     settings_a._resolve_secret("shared-secret-name")
 
     assert "shared-secret-name" not in settings_b._secret_cache
-
-
-# --- kb_arns ---
-
-
-@patch("dia.agent.config.get_secret")
-def test_kb_arns_parses_json_and_strips_kb_prefix(mock_get_secret):
-    mock_get_secret.return_value = json.dumps(
-        {
-            "kb_gats_business_cases": "arn:aws:bedrock:kb-1",
-            "kb_sr25_bids": "arn:aws:bedrock:kb-2",
-        }
-    )
-    settings = _settings(kb_arns_secret_name="dia-kb-arns-dev")
-
-    result = settings.kb_arns
-
-    assert result == {
-        "gats_business_cases": "arn:aws:bedrock:kb-1",
-        "sr25_bids": "arn:aws:bedrock:kb-2",
-    }
-
-
-@patch("dia.agent.config.get_secret")
-def test_kb_arns_only_fetches_secret_once_across_multiple_accesses(mock_get_secret):
-    mock_get_secret.return_value = json.dumps({"kb_sr25_bids": "arn"})
-    settings = _settings(kb_arns_secret_name="dia-kb-arns-dev")
-
-    settings.kb_arns
-    settings.kb_arns
-
-    mock_get_secret.assert_called_once()
-
-
-@patch("dia.agent.config.get_secret")
-def test_kb_arns_handles_empty_json_object(mock_get_secret):
-    mock_get_secret.return_value = "{}"
-    settings = _settings(kb_arns_secret_name="dia-kb-arns-dev")
-
-    assert settings.kb_arns == {}
 
 
 # --- tavily_api_key ---
@@ -176,7 +135,6 @@ def test_settings_field_defaults():
     assert settings.aws_region == "eu-west-2"
     assert settings.mcp_port == 8000
     assert settings.tavily_secret_name == "dia-tavily-dev"
-    assert settings.kb_arns_secret_name == "dia-kb-arns-dev"
     assert settings.neptune_endpoint_secret_name == "dia-neptune-endpoint-dev"
     assert settings.aoss_endpoint_secret_name == "dia-aoss-endpoint-dev"
 

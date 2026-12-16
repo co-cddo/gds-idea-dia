@@ -333,3 +333,61 @@ def test_dbr_skill_names_no_table_columns_from_the_old_tools():
     text = _DBR_SKILL.read_text()
 
     assert [name for name in ["digital_spend_category", "points_notmet", "Project Name"] if name in text] == []
+
+
+# --- Knowledge bases: the default prompt and the DBR skill name the gateway's retrieve tools ---
+
+_RETRIEVE_TOOLS = [
+    "gats-business-cases___retrieve",
+    "sr25-bids___retrieve",
+    "sr21-bids___retrieve",
+    "nao-reports___retrieve",
+    "efficiency-reports-26___retrieve",
+]
+
+# The DBR skill deliberately leaves out other-reports; only the default prompt offers it.
+_DEFAULT_ONLY_RETRIEVE_TOOLS = ["other-reports___retrieve"]
+
+
+def test_default_system_prompt_names_no_removed_kb_tool():
+    """The default prompt must not mention the deleted local kb_search tools."""
+    assert "kb_search" not in get_default_system_prompt("Home Office")
+
+
+def test_default_system_prompt_names_every_gateway_retrieve_tool():
+    """Every knowledge base on the gateway is named in the default prompt."""
+    prompt = get_default_system_prompt("Home Office")
+
+    assert [tool for tool in [*_RETRIEVE_TOOLS, *_DEFAULT_ONLY_RETRIEVE_TOOLS] if tool not in prompt] == []
+
+
+def test_dbr_skill_names_no_removed_kb_tool():
+    """The DBR skill must not mention the deleted local kb_search tools."""
+    assert "kb_search" not in _DBR_SKILL.read_text()
+
+
+def test_dbr_skill_names_the_retrieve_tools_for_its_knowledge_base_phase():
+    """The DBR skill's knowledge base phase names the gateway's retrieve tools."""
+    text = _DBR_SKILL.read_text()
+
+    assert [tool for tool in _RETRIEVE_TOOLS if tool not in text] == []
+
+
+def test_citation_rules_allow_a_source_type_for_every_knowledge_base():
+    """Every knowledge base the agent can search has a source type for the reference table."""
+    prompt = get_default_system_prompt("Home Office")
+
+    for source_type in ["KB:gats", "KB:sr25", "KB:sr21", "KB:nao", "KB:efficiency", "KB:other"]:
+        assert source_type in prompt
+
+
+def test_source_diagnostics_counts_calls_to_every_knowledge_base():
+    """The KB call breakdown names every knowledge base, so it adds up to the total."""
+    prompt = get_default_system_prompt("Home Office")
+
+    assert "efficiency: X, other: X" in prompt
+
+
+def test_dbr_skill_deliberately_leaves_out_other_reports():
+    """other-reports is offered by the default prompt only; the DBR skill does not use it."""
+    assert "other-reports" not in _DBR_SKILL.read_text()

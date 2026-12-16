@@ -112,8 +112,6 @@ select = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-# src/dia/agent/ is a mid-refactor scaffold (see src/dia/agent/docs/agent-refactor.md).
-"src/dia/agent/mcp/tools/knowledge_base.py" = ["F821"]
 # Deliberate SCREAMING_CASE for constant-like local values inside patch functions.
 "src/dia/agent/patches/entity_search.py" = ["N806"]
 "src/dia/agent/patches/retry.py" = ["N806"]

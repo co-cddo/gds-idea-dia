@@ -72,9 +72,12 @@ A DBR covers seven core domains. Your investigation must produce findings across
 - Identify cross-government overlaps and repeated dependencies.
 
 **PHASE 3 - Knowledge Bases:**
-- For each major programme: query business cases and SR25
-- For programmes with historical lineage: query SR21
+- For each major programme: query business cases (`gats-business-cases___retrieve`) and SR25
+  (`sr25-bids___retrieve`)
+- For programmes with historical lineage: query SR21 (`sr21-bids___retrieve`)
 - For major programmes, suppliers, and issues: query NAO / PAC material
+  (`nao-reports___retrieve`)
+- For efficiency savings and SR27 plans: `efficiency-reports-26___retrieve`
 
 **PHASE 4 - Athena:**
 - Quantify contract value, spend by category, GATS pipeline, risk, GMPP confidence, and

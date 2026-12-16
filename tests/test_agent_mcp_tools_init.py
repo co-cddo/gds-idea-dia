@@ -6,9 +6,8 @@ from dia.agent.mcp.tools import register_all_tools
 
 
 @patch("dia.agent.mcp.tools.web_search.register")
-@patch("dia.agent.mcp.tools.knowledge_base.register")
 @patch("dia.agent.mcp.tools.graph.register")
-def test_register_all_tools_registers_graph(mock_graph, mock_kb, mock_web):
+def test_register_all_tools_registers_graph(mock_graph, mock_web):
     mock_server = MagicMock()
     register_all_tools(mock_server)
 
@@ -16,19 +15,8 @@ def test_register_all_tools_registers_graph(mock_graph, mock_kb, mock_web):
 
 
 @patch("dia.agent.mcp.tools.web_search.register")
-@patch("dia.agent.mcp.tools.knowledge_base.register")
 @patch("dia.agent.mcp.tools.graph.register")
-def test_register_all_tools_registers_knowledge_base(mock_graph, mock_kb, mock_web):
-    mock_server = MagicMock()
-    register_all_tools(mock_server)
-
-    mock_kb.assert_called_once_with(mock_server)
-
-
-@patch("dia.agent.mcp.tools.web_search.register")
-@patch("dia.agent.mcp.tools.knowledge_base.register")
-@patch("dia.agent.mcp.tools.graph.register")
-def test_register_all_tools_registers_web_search(mock_graph, mock_kb, mock_web):
+def test_register_all_tools_registers_web_search(mock_graph, mock_web):
     mock_server = MagicMock()
     register_all_tools(mock_server)
 

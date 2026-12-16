@@ -8,8 +8,6 @@ Usage:
 
 """
 
-import json
-
 from pydantic import Field, PrivateAttr, computed_field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -40,7 +38,6 @@ class Settings(BaseSettings):
 
     # -- Secrets Manager (currently hardcoded for local runs. To update when agent is deployed) --
     tavily_secret_name: str = Field(default="dia-tavily-dev")
-    kb_arns_secret_name: str = Field(default="dia-kb-arns-dev")
     neptune_endpoint_secret_name: str = Field(default="dia-neptune-endpoint-dev")
     aoss_endpoint_secret_name: str = Field(default="dia-aoss-endpoint-dev")
 
@@ -72,13 +69,6 @@ class Settings(BaseSettings):
         if secret_name not in self._secret_cache:
             self._secret_cache[secret_name] = get_secret(secret_name, region=self.aws_region)
         return self._secret_cache[secret_name]
-
-    @property
-    def kb_arns(self) -> dict[str, str]:
-        """Bedrock Knowledge Base IDs/ARNs, keyed without the 'kb_' prefix."""
-        raw = self._resolve_secret(self.kb_arns_secret_name)
-        parsed = json.loads(raw)
-        return {key.removeprefix("kb_"): value for key, value in parsed.items()}
 
     @property
     def tavily_api_key(self) -> str:

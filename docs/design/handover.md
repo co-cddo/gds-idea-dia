@@ -43,8 +43,7 @@ State on 16 December 2026, with `dev` at #90 (the extractor fix, on top of the t
   data source. A dev KB that reads the GATS bucket (declared, not deployed) is
   cross-account, so the prod bucket's policy must allow the KB role first. Deploying
   creates empty KBs: upload the documents and sidecars, then start an ingestion job
-  per data source. The `dia-kb-arns` secret is not written from CDK; its values are
-  set by hand, so the KB IDs are stack outputs for now. Plan:
+  per data source. The agent gets its KBs from the gateway, so the KB IDs are stack outputs only. Plan:
   `docs/knowledge-bases-plan.md`.
   **A source key is permanent.** It sets the KB's name, its index and data source
   names, and the construct IDs. Renaming one replaces the KB, role and data source
@@ -214,10 +213,16 @@ State on 16 December 2026, with `dev` at #90 (the extractor fix, on top of the t
   gateway's notes are the one place they live. Differences from the old tools: contracts come from
   `taxonomised_contracts`, the workforce data has no pay or diversity columns, and each result is capped.
   `ATHENA_SCHEMA_REFERENCE`, `SQL_HARD_RULES` and the common rules are shared fragments, so every template
-  now gets the new text. **Not yet moved:** the other templates' own SQL sections
-  (`*_athena_queries`, `GATS_*`, `templates/dbr.py`) still name the old tools and tables and are broken
-  until they move to skills. **Still local:** graph search (`default_`), `wait_after_timeout`,
-  `web_search_gov` and the `kb_search_*` tools (next PR).
+  now gets the new text. **The knowledge bases are on the gateway too.** The local `kb_search_*` tools and
+  the `dia-kb-arns` secret (its CDK resource too, so the next deploy deletes it) are removed; the agent uses `<name>___retrieve`
+  (`gats-business-cases`, `sr25-bids`, `sr21-bids`, `nao-reports`, `efficiency-reports-26`, and the new
+  `other-reports`). Each call returns up to 5 passages and there is no `top_k` (it was 10). Not checked:
+  that the gateway's knowledge base IDs match the ones in the old secret. The secret itself is still
+  deployed by CDK; remove it in a later infra PR. **Not yet moved:** the other templates' own SQL and KB
+  sections (`*_athena_queries`, `GATS_*`, `templates/dbr.py`, and `kb_search_*` in `query_templates.py`,
+  `ai_transformation.py`, `graph_cost_aware.py` and `sovereign_stack.py`) still
+  name the old tools and tables and are broken until they move to skills. **Still local:** graph search
+  (`default_`), `wait_after_timeout` and `web_search_gov`.
 
 **Agreed, not built**
 

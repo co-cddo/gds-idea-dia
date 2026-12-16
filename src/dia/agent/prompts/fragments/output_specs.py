@@ -48,7 +48,7 @@ COMMON_CITATION_RULES = block(
     | 3 | ATHENA | contracts dataset — top contracts by value | data as at <date> | Canonical contract ledger |
     | 4 | GOV.UK | <publication title + URL> | <pub date> | Published strategy context |
 
-    Source type is one of: GRAPH, KB:gats, KB:sr25, KB:sr21, KB:nao, KB:efficiency,
+    Source type is one of: GRAPH, KB:gats, KB:sr25, KB:sr21, KB:nao, KB:efficiency, KB:other,
     ATHENA, ATHENA:service-standard, GOV.UK. Every number used in the report must trace
     to a row here. If a claim cannot be tied to a specific source, remove it.
     """,
@@ -72,7 +72,7 @@ SOURCE_DIAGNOSTICS = block(
 
     Summary metrics:
     - Total `default_` (graph) calls: [N]
-    - Total KB calls: [N] (gats: X, sr25: X, sr21: X, nao: X)
+    - Total KB calls: [N] (gats: X, sr25: X, sr21: X, nao: X, efficiency: X, other: X)
     - Total Athena queries: [N]
     - Total web searches: [N]
     - Sources that returned NO useful data: [list]

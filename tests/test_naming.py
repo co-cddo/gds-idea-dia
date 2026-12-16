@@ -55,4 +55,3 @@ def test_app_config_uses_the_same_names(environment, phase):
     assert config.tavily_secret == f"dia-tavily-{phase}"
     assert config.neptune_endpoint_secret == f"dia-neptune-endpoint-{phase}"
     assert config.aoss_endpoint_secret == f"dia-aoss-endpoint-{phase}"
-    assert config.kb_arns == f"dia-kb-arns-{phase}"

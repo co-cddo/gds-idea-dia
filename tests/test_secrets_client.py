@@ -34,14 +34,13 @@ def test_get_secret_strips_whitespace(secretsmanager_client):
 
 
 def test_get_secret_returns_raw_json_string_unparsed(secretsmanager_client):
-    """kb-arns is a multi-key JSON secret — get_secret() is the plain-string
-    primitive and should hand back the raw string, not parse it."""
+    """A multi-key JSON secret is returned as the raw string: get_secret() does not parse it."""
     secretsmanager_client.create_secret(
-        Name="dia-kb-arns-dev",
+        Name="dia-json-example-dev",
         SecretString='{"kb_gats_business_cases": "arn:aws:bedrock:..."}',
     )
 
-    value = get_secret("dia-kb-arns-dev", region=REGION)
+    value = get_secret("dia-json-example-dev", region=REGION)
 
     assert value == '{"kb_gats_business_cases": "arn:aws:bedrock:..."}'
 
