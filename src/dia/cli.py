@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
     from dia.config import ChunkingConfig
     from dia.naming import Names
-    from dia.pipeline.chunk_stage import ChunkRunSummary
+    from dia.pipeline.chunk_stage import ChunkEstimate, ChunkRunSummary
     from dia.pipeline.text_stage import TextRunSummary
     from dia.pipeline_ledger import LedgerRecord, PipelineLedger
     from dia.sources.models import ResolvedLocation
@@ -714,6 +714,18 @@ def chunk(
             help="Chunk at most N documents, the newest first. Required for a local run: embedding is slow.",
         ),
     ] = None,
+    departments: Annotated[
+        str | None,
+        typer.Option("--departments", help='Only these departments, comma-separated, ALBs included: "A,B".'),
+    ] = None,
+    estimate: Annotated[
+        bool,
+        typer.Option(
+            "--estimate",
+            help="Local only. Say how many windows, tokens and roughly what cost and time a run would take, "
+            "without calling Bedrock or writing anything. Needs no --limit.",
+        ),
+    ] = False,
     input_from: Annotated[
         TextInput,
         typer.Option(
@@ -765,18 +777,26 @@ def chunk(
         )
     if input_from is not TextInput.S3 and (remote or in_task):
         raise typer.BadParameter("a task always reads the real text outputs.", param_hint="--input")
-    if limit is None and not (remote or in_task):
+    if estimate and (remote or in_task):
+        raise typer.BadParameter("--estimate only applies to a local run.", param_hint="--estimate")
+    if limit is None and not (remote or in_task or estimate):
         raise typer.BadParameter(
             "a local run needs a limit: embedding takes about 12 seconds a document.", param_hint="--limit"
         )
+    wanted: list[str] | None = _split_departments(departments)  # checks the value; a task parses `--departments` itself
 
     if remote:
-        _start_chunk_task(limit, retry_failed, skip_confirmation_prompt=skip_confirmation_prompt, wait=not no_wait)
+        # The task gets `--departments` as typed, not the parsed list.
+        _start_chunk_task(
+            limit, departments, retry_failed, skip_confirmation_prompt=skip_confirmation_prompt, wait=not no_wait
+        )
         return
-    _run_chunk_here(limit, input_from, ignore_ledger, retry_failed, in_task)
+    _run_chunk_here(limit, wanted, estimate, input_from, ignore_ledger, retry_failed, in_task)
 
 
-def _start_chunk_task(limit: int | None, retry_failed: bool, *, skip_confirmation_prompt: bool, wait: bool) -> None:
+def _start_chunk_task(
+    limit: int | None, departments: str | None, retry_failed: bool, *, skip_confirmation_prompt: bool, wait: bool
+) -> None:
     """Confirm if the rules say so, then start `dia pipeline chunk` as a task."""
     from gds_idea_cdk_constructs import DeploymentEnvironment
 
@@ -791,6 +811,8 @@ def _start_chunk_task(limit: int | None, retry_failed: bool, *, skip_confirmatio
     command = ["pipeline", "chunk"]
     if limit is not None:
         command += ["--limit", str(limit)]
+    if departments is not None:
+        command += ["--departments", departments]
     if retry_failed:
         command.append("--retry-failed")
     typer.echo(f"Running in {'production' if environment == DeploymentEnvironment.PRODUCTION else 'dev'}.")
@@ -830,10 +852,17 @@ def _chunk_outputs(
 
 
 def _run_chunk_here(
-    limit: int | None, input_from: TextInput, ignore_ledger: bool, retry_failed: bool, in_task: bool
+    limit: int | None,
+    departments: list[str] | None,
+    estimate: bool,
+    input_from: TextInput,
+    ignore_ledger: bool,
+    retry_failed: bool,
+    in_task: bool,
 ) -> None:
     """Run the chunk stage in this process. In a task it uses the real ledger and the chunks bucket, otherwise
-    a copy of the ledger and ./output/. Either way it embeds with on-demand Titan calls."""
+    a copy of the ledger and ./output/. Either way it embeds with on-demand Titan calls. With `estimate` it only
+    counts what a run would embed."""
     import boto3
     from botocore.exceptions import BotoCoreError, ClientError
 
@@ -842,7 +871,7 @@ def _run_chunk_here(
     from dia.cli_helpers import detect_environment
     from dia.config import ExtractionConfig
     from dia.naming import REGION, Names
-    from dia.pipeline.chunk_stage import ChunkRunOptions, run_chunk_stage
+    from dia.pipeline.chunk_stage import ChunkRunOptions, estimate_chunk_run, run_chunk_stage
     from dia.pipeline.text_reader import read_text_output
     from dia.pipeline_ledger import LOCAL_LEDGER_DIRECTORY, DynamoLedger, LocalLedger, open_ledger
     from dia.sources.definitions import SOURCES
@@ -856,9 +885,15 @@ def _run_chunk_here(
     splitting = "on" if chunking.use_semantic_splitting else "off"
     typer.echo(f"Text:      {text_where}{SOURCE_NAME}/")
     typer.echo(f"Ledger:    {ledger_where}")
-    typer.echo(f"Output:    {output_root}/{SOURCE_NAME}/")
-    typer.echo(f"Embedding: {embeddings_model} (on-demand calls), semantic splitting {splitting}")
+    if estimate:
+        typer.echo("Estimate only: nothing is embedded or written.")
+    else:
+        typer.echo(f"Output:    {output_root}/{SOURCE_NAME}/")
+        typer.echo(f"Embedding: {embeddings_model} (on-demand calls), semantic splitting {splitting}")
 
+    options = ChunkRunOptions(
+        limit=limit, retry_failed=retry_failed, departments=tuple(departments) if departments else None
+    )
     try:
         s3 = boto3.client("s3", region_name=REGION)
         embed = TitanEmbedder(
@@ -877,6 +912,23 @@ def _run_chunk_here(
         typer.echo(f"Error: could not start the run: {e}")
         raise typer.Exit(code=1) from None
 
+    if estimate:
+        try:
+            _print_chunk_estimate(
+                estimate_chunk_run(
+                    source=SOURCE_NAME,
+                    text_records=text_records,
+                    ledger=ledger,
+                    config=chunking,
+                    read_output=lambda location: read_text_output(location, s3),
+                    options=options,
+                )
+            )
+        except (ClientError, BotoCoreError, OSError) as e:
+            typer.echo(f"Error: {e}")
+            raise typer.Exit(code=1) from None
+        return
+
     try:
         summary: ChunkRunSummary = run_chunk_stage(
             source=SOURCE_NAME,
@@ -889,7 +941,7 @@ def _run_chunk_here(
             embeddings_model=embeddings_model,
             code_version=__version__,
             read_output=lambda location: read_text_output(location, s3),
-            options=ChunkRunOptions(limit=limit, retry_failed=retry_failed),
+            options=options,
         )
     except (ClientError, BotoCoreError, OSError) as e:
         typer.echo(f"Error: {e}")
@@ -900,6 +952,34 @@ def _run_chunk_here(
     _print_chunk_summary(summary)
 
 
+def _print_chunk_estimate(estimate: ChunkEstimate) -> None:
+    """Print what a run would embed, and what it would roughly cost and take."""
+    summary = estimate.summary
+    typer.echo("")
+    typer.echo("Would chunk")
+    for label, value in (
+        ("documents", summary.attempted),
+        ("sentence windows to embed", f"{estimate.windows:,}"),
+        ("characters sent", f"{estimate.characters:,}"),
+        ("tokens (about)", f"{estimate.tokens:,}"),
+        ("cost (about)", f"${estimate.cost_usd:,.2f}"),
+        ("time (about)", f"{estimate.seconds / 3600:,.1f} hours"),
+    ):
+        typer.echo(_format_summary_line(label, value))
+    typer.echo("\nLeft out")
+    for label, value in (
+        ("already chunked", summary.already_done),
+        ("no text output (legacy import)", summary.no_text_output),
+        ("other departments", summary.other_department),
+        ("text output missing", len(summary.text_missing)),
+    ):
+        typer.echo(_format_summary_line(label, value))
+    typer.echo(
+        "\nRough figures: about 4 characters a token, Titan's on-demand price, and about 30 windows a second "
+        "with 8 calls in flight. A real run gives the true numbers."
+    )
+
+
 def _print_chunk_summary(summary: ChunkRunSummary) -> None:
     """Print what a chunk run did."""
     typer.echo("Documents")
@@ -907,6 +987,7 @@ def _print_chunk_summary(summary: ChunkRunSummary) -> None:
         ("done by the text stage", summary.text_done),
         ("no text output (legacy import)", summary.no_text_output),
         ("already chunked", summary.already_done),
+        ("other departments", summary.other_department),
     ):
         typer.echo(_format_summary_line(label, value))
     typer.echo("\nThis run")
@@ -914,7 +995,7 @@ def _print_chunk_summary(summary: ChunkRunSummary) -> None:
         ("attempted", summary.attempted),
         ("done", summary.done),
         ("failed", len(summary.failed)),
-        ("text output missing (left for later)", len(summary.text_missing)),
+        ("text output missing", len(summary.text_missing)),
         ("sentence windows embedded", summary.windows),
         ("chunks written", summary.chunks),
     ):
