@@ -9,6 +9,7 @@ from botocore.exceptions import ClientError
 
 from dia.chunking.embedder import (
     CONCURRENCY,
+    MAX_EMBED_CHARS,
     EmbeddingFailure,
     TitanEmbedder,
     bedrock_client_config,
@@ -79,3 +80,20 @@ def test_the_client_has_a_connection_for_every_call_in_flight():
 
     assert config.max_pool_connections == CONCURRENCY
     assert config.retries["mode"] == "adaptive"
+
+
+class TestOverLongWindows:
+    def test_a_window_over_the_limit_is_cut_for_the_model_and_the_document_does_not_fail(self):
+        runtime = FakeRuntime()
+
+        (vector,) = TitanEmbedder(runtime, model_id="m")(["x" * (MAX_EMBED_CHARS + 5000)])
+
+        assert vector == [float(MAX_EMBED_CHARS)]
+        assert len(runtime.calls[0]["text"]) == MAX_EMBED_CHARS
+
+    def test_a_short_window_is_sent_whole(self):
+        runtime = FakeRuntime()
+
+        TitanEmbedder(runtime, model_id="m")(["short"])
+
+        assert runtime.calls[0]["text"] == "short"
