@@ -305,32 +305,21 @@ first-build text pipeline. The chunk stage's first slice is a draft PR (below). 
   - Known limits: a local run embeds every window with one Bedrock call (about 12 s a document); a window over
     the token limit fails its document (slice 4 cuts it down); the stored settings fingerprint is not compared
     with anything yet; no `--departments` (slice 4).
-  - **Slice 2, remote (built and tested with fakes; never run against real Bedrock or as a task).**
-    - Infrastructure: the `chunks` bucket (retained), read and write on it for the task role; the task role can
-      create, read and list Bedrock batch jobs (`stacks/shared/iam.py: grant_bedrock_batch_jobs`: create on the
-      Titan model and this account's job ARNs, get on job ARNs, list on `*`, `iam:PassRole` on the batch role
-      only and only to Bedrock; no stop); the batch role's `InvokeModel` is narrowed from `*` to
-      `BATCH_MODEL_IDS` (Titan; steps 13 and 14 add their models); `batch_role_arn` is a new required field of
-      `RuntimeConfig`, so a checkout older than this change cannot read the new parameter; preflight checks the
-      chunks bucket and lists batch jobs (`bedrock batch jobs`). **The permissions are from AWS's reference
-      table, not proven by a real job.**
-    - `dia.embeddings.bedrock_batch_client`: `submit_batch_embeddings`, `get_job_state`,
-      `collect_batch_embeddings` and `embed_with_batch_jobs`. Every job is padded to 100 records with `pad-N`
-      filler (billed; discarded on collect). Record IDs are plain numbers; the job's record ID to token map is
-      in memory only. The on-demand fallback, tail rebalancing, `batch_semantic_splitter`, `pooled_bedrock`
-      and the `aioboto3` dependency are gone.
-    - `dia.chunking.embedder`: `TitanEmbedder` (on demand) and `BatchEmbedder` (waits for its jobs) return one
-      entry per text: a vector, or an `EmbeddingFailure` for a text the model rejects. A failed record fails
-      only its document. A failed job (Failed, Stopped, Expired) stops the run.
-    - The stage embeds `documents_per_embed` documents' windows in one call (`ChunkRunOptions`): 100 in a
-      task (about 37,000 windows, from 370 a document measured on 20 documents: one job, under its 50,000-record
-      limit; a first guess, not tuned), 5 locally. Records are still saved after each document.
-    - `dia pipeline chunk --remote [--limit N] [--retry-failed] [--yes] [--no-wait]`, and inside a task the same
-      command uses the real ledger, the chunks bucket and batch jobs (`chunking/{source}/{job}/` in the batch
-      bucket). `--limit` is optional there; a local run still needs it. Same confirmation rules as the text
-      stage.
-    - **Known limits:** a task stopped while it waits loses the job's results and pays again (slice 3); the
-      wait has no time limit (#67); jobs take minutes at least however small; Titan batch quotas unchecked.
+  - **Slice 2, remote, on demand (built and tested with fakes; never run against real Bedrock or as a task).**
+    Bedrock batch embeddings were built and then dropped for now (#102): the code is on the branch
+    `ap/archive/chunk-stage-batch`, and nothing in `dev` uses it.
+    - Infrastructure: the `chunks` bucket (retained), read and write on it for the task role, and in preflight's
+      bucket list; the task role can call `bedrock:InvokeModel` on the Titan embedding model only
+      (`stacks/shared/iam.py: grant_bedrock_invoke`). **That permission is from AWS's reference table, not proven
+      by a real call from a task.** The batch role and the runtime config are unchanged.
+    - `dia pipeline chunk --remote [--limit N] [--retry-failed] [--yes] [--no-wait]`. Inside a task the same command
+      uses the real ledger and the chunks bucket, and embeds on demand like a local run. `--limit` is optional
+      there; a local run still needs it. Same confirmation rules as the text stage.
+    - **Known limits:** about 12 s a document, so a full prod run (about 11,600 documents) is about 39 hours on
+      one task, if the measurement holds; a window over the token limit fails its document; no time limit on a
+      task (#67). The first real runs decide whether on-demand is good enough (#102).
+    - Removed: the unused `dia.embeddings` package (the old batch splitter, the pooled embedder and the batch
+      client) and the `aioboto3` dependency.
 
 **Not started:** every stage after the chunk stage (propositions, topics, validate, embed, load).
 
@@ -340,8 +329,7 @@ package, the old ledger and its `dia ledger` commands, the filters, `TextExtract
 `docs/extract-text.md`, about 4,900 lines. It leaves the old
 DynamoDB table `dia-ledger-{phase}` deployed (CDK retains it, and the task role keeps a grant on it):
 drop it in an infra PR, since deleting a table is destructive. Still the first build, to replace or keep
-when their step comes: `graph_extraction_prompts.py` (step 14), `embeddings/` (its batch client is reworked in
-slice 2), `clients/` and the agent. `writers/` is used by the text and chunk stages. The graph extraction adapter
+when their step comes: `graph_extraction_prompts.py` (step 14), `clients/` and the agent. `writers/` is used by the text and chunk stages. The graph extraction adapter
 and source went with the chunk stage (`dia.chunking.nodes` and `dia.pipeline.text_reader` replace them).
 `src/dia/processing/` and `src/dia/text/` are empty packages nothing imports.
 
@@ -398,13 +386,11 @@ PDF and Word); it also needs prod deploy access (section 4).
    `code_version`), the metrics (processed, failed, skipped per stage and source) and a summary file written
    next to each run's output. Today a run only prints its summary and uses plain `logging`. Check the
    dependency fits the task image.
-6. **Step 12, the chunk stage,** in four slices (`docs/plans/chunk-stage.md`): (1) a local run, built, with its
-   real run still to do; (2) built, not yet run: remote runs with a Bedrock batch job, padded to 100 records (the `chunks` bucket,
-   Bedrock and `iam:PassRole` permissions on the task role, the batch role's ARN in the runtime config, a
-   preflight check, `--remote`); (3) surviving a stopped task (a `submitted` ledger record holding the job ARN,
-   plus an S3 manifest per job); (4) cost and scale (`--estimate`, long windows cut down, `--departments`).
-   Slices 1 and 2 are built; the real runs are still to do (section 1). The AWS docs list Titan Text Embeddings
-   V2 for batch in eu-west-2; the batch quotas (records per job, concurrent jobs) are unchecked.
+6. **Step 12, the chunk stage,** in slices (`docs/plans/chunk-stage.md`): (1) a local run, built, with its real run
+   still to do; (2) built, not yet run: remote runs, embedding on demand (the `chunks` bucket, permission to call
+   the model, `--remote`); (3) deferred: Bedrock batch embeddings (#102), only if the numbers from the real runs
+   say on-demand is too slow or too dear; (4) cost and scale (`--estimate`, long windows cut down,
+   `--departments`). The real runs are still to do (section 1).
 7. **Steps 13 and 14, propositions and topics:** Bedrock batch inference through the toolkit's batch
    extractors, driven directly (spec 3.1), padded to 100 records.
 8. **Step 15, validate:** pure Python; port the old repo's `topic_reconciliation.py` and
@@ -860,8 +846,8 @@ what you don't need.
   are `dia pipeline ledger`. `dia agent status` is effectively the agent's own
   preflight.
 - **Stages:** text, chunk, propositions, topics, validate, embed, load. Purge and prune
-  are separate, and prune is deferred. Stages that call Bedrock always use batch jobs,
-  padded to Bedrock's 100-record minimum.
+  are separate, and prune is deferred. Stages that call Bedrock are meant to use batch jobs,
+  padded to Bedrock's 100-record minimum, except the chunk stage, which embeds on demand for now (#102).
 - **Reference code for validate:** the old repo `gds-idea-assurance-knowledge-graphs`
   (`src/topic_reconciliation.py`, `src/post_processing.py`). Its reconciliation works
   per file.

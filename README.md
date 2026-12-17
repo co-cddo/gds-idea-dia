@@ -136,7 +136,7 @@ it; before that the task stops with "No such command". Try it with a local run f
 uv run dia pipeline text --limit 2                       # a local text run first, so there is something to chunk
 uv run dia pipeline chunk --limit 2 --input local        # chunk what that run left in ./output/
 uv run dia pipeline chunk --limit 2                      # chunk the real text outputs (read only; needs AWS credentials)
-uv run dia pipeline chunk --limit 10 --remote            # as a task: Bedrock batch job, real ledger, chunks bucket
+uv run dia pipeline chunk --limit 10 --remote            # as a task: real ledger, chunks bucket
 ```
 
 Plan: `docs/plans/chunk-stage.md`. It takes the text stage's done records, newest first, skips what
@@ -146,13 +146,11 @@ one JSON per document to `./output/chunks/gats_business_cases/`. It works on a c
 and writes nothing else. A local run must have `--limit`, which counts the documents it attempts; `--ignore-ledger` and
 `--retry-failed` work as for the text stage.
 
-With `--remote` a task does the same with the real ledger and writes to the chunks bucket. It embeds with
-Bedrock batch jobs, 100 documents' windows to a job, each job padded up to Bedrock's minimum of 100 records
-(the summary shows the padding, which is thrown away). The task waits for each job, which takes minutes or
-more however small it is, so follow it with `dia pipeline tasks logs <id> --follow`. A task that is stopped
-while it waits loses that job's results: the next run submits it again and pays again. A `--remote` run
-asks first, in dev unless there is a `--limit`, and always in production (`--yes` skips). `--input` and
-`--ignore-ledger` are for local runs only.
+With `--remote` a task does the same with the real ledger, and writes to the chunks bucket. It embeds
+on demand too, so it takes the same time: about 12 seconds a document. Follow it with
+`dia pipeline tasks logs <id> --follow`. A task that is stopped loses only the document it was on. A
+`--remote` run asks first, in dev unless there is a `--limit`, and always in production (`--yes` skips).
+`--input` and `--ignore-ledger` are for local runs only. Bedrock batch embeddings are not used yet (#102).
 
 What happens when something goes wrong:
 

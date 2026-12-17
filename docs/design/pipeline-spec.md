@@ -45,7 +45,7 @@ SR bids 2025 and the other sources follow, using the same approach.
 | # | Stage | What it does | Batching |
 |---|---|---|---|
 | 1 | text | Read source documents, extract text, attach metadata | Bulk S3 reads and writes |
-| 2 | chunk | Split text into chunks | Bedrock batch embeddings, for semantic splitting |
+| 2 | chunk | Split text into chunks | On-demand embeddings for now (#102 covers batch) |
 | 3 | propositions | The LLM breaks chunks into simple statements | Bedrock batch inference |
 | 4 | topics | The LLM extracts topics, entities and relationships | Bedrock batch inference |
 | 5 | validate | Clean each document's graph: classifications, noise, entity references, metadata types | None (pure Python) |
@@ -67,7 +67,7 @@ The toolkit's extract function currently runs propositions and topics
 together. We need to split them out by driving its batch extractor classes
 directly, as ADR 0001 on the `graph-chunking` branch already plans.
 
-**Batching rule:** stages that call Bedrock always use batch jobs. Bedrock needs
+**Batching rule:** stages that call Bedrock use batch jobs, except the chunk stage, which embeds on demand until #102 is looked at. Bedrock needs
 at least 100 records per job, so a smaller job is padded up to 100 with minimal
 filler records, and the filler results are discarded. The run summary and the
 cost estimate show how many records were padding.
@@ -405,9 +405,9 @@ detail when its turn comes, using the real output of the stage before it.
   ADR 0001 and #53, rewritten small. Each slice is a runnable `dia pipeline chunk`.
   - [ ] 12a. A local run, end to end: semantic splitting split at the embedding step, toolkit
     IDs, one JSON output per document, on-demand Titan embeddings. Built; the real run is to do.
-  - [ ] 12b. Remote runs with a Bedrock batch job, padded to 100 records: the `chunks` bucket,
-    Bedrock permissions, `--remote`. Built; the real run is to do.
-  - [ ] 12c. Surviving a stopped task: a `submitted` ledger record plus an S3 manifest per job.
+  - [ ] 12b. Remote runs, on demand: the `chunks` bucket, permission to call the embedding model,
+    `--remote`. Built; the real run is to do.
+  - [ ] 12c. Deferred: Bedrock batch embeddings (#102).
   - [ ] 12d. Cost and scale: `--estimate`, long windows cut down, `--departments`.
 - [ ] 13. **Propositions** and 14. **topics**: Bedrock batch inference, padded to 100
   records, with job state in the ledger and the cost estimate option. Needs Bedrock
