@@ -33,6 +33,10 @@ def _failed(key="files/a.pdf", version=V1, *, stage=Stage.TEXT):
     return LedgerRecord.failed(SOURCE, stage, key, version, code_version="1.2.3", reason="no text found")
 
 
+def _submitted(key="files/a.pdf", version=V1, *, stage=Stage.CHUNK, job="s3://batch/chunking/m.json"):
+    return LedgerRecord.submitted(SOURCE, stage, key, version, code_version="1.2.3", batch_job=job)
+
+
 NAMES = Names(DeploymentEnvironment.DEVELOPMENT)
 
 
@@ -77,6 +81,44 @@ def test_a_failed_record_keeps_its_reason(ledger):
     ledger.record([_failed()])
     (found,) = ledger.records(SOURCE, Stage.TEXT)
     assert (found.status, found.reason, found.output_location) == (Status.FAILED, "no text found", None)
+
+
+def test_a_submitted_record_keeps_its_batch_job(ledger):
+    ledger.record([_submitted()])
+
+    (record,) = ledger.records(SOURCE, Stage.CHUNK)
+    assert (record.status, record.batch_job, record.output_location) == (
+        Status.SUBMITTED,
+        "s3://batch/chunking/m.json",
+        None,
+    )
+
+
+def test_done_replaces_submitted_for_the_same_document_and_version_and_keeps_the_batch_job(ledger):
+    ledger.record([_submitted()])
+    ledger.record(
+        [
+            LedgerRecord.done(
+                SOURCE,
+                Stage.CHUNK,
+                "files/a.pdf",
+                V1,
+                code_version="1.2.3",
+                output_location="s3://c/a.json",
+                batch_job="s3://batch/chunking/m.json",
+            )
+        ]
+    )
+
+    (record,) = ledger.records(SOURCE, Stage.CHUNK)
+    assert (record.status, record.batch_job) == (Status.DONE, "s3://batch/chunking/m.json")
+
+
+def test_a_record_without_a_batch_job_has_none(ledger):
+    ledger.record([_done()])
+
+    (record,) = ledger.records(SOURCE, Stage.TEXT)
+    assert record.batch_job is None
 
 
 def test_recording_a_document_and_version_again_replaces_the_earlier_record(ledger):
@@ -185,6 +227,17 @@ def test_a_failed_document_that_changed_is_pending_again_without_retry_failed():
     assert pending({"files/a.pdf": V2}, [_failed(version=V1)]) == ["files/a.pdf"]
 
 
+def test_a_submitted_document_is_still_to_do_even_when_retrying_is_off():
+    versions = {"files/a.pdf": V1}
+
+    assert pending(versions, [_submitted()]) == ["files/a.pdf"]
+    assert pending(versions, [_submitted()], retry_failed=True) == ["files/a.pdf"]
+
+
+def test_a_submitted_record_for_an_older_version_does_not_hide_the_new_one():
+    assert pending({"files/a.pdf": V2}, [_submitted(version=V1)]) == ["files/a.pdf"]
+
+
 # --- records and versions ---
 
 
@@ -193,6 +246,15 @@ def test_a_failed_record_needs_a_reason_and_a_done_record_has_none():
         LedgerRecord(SOURCE, Stage.TEXT, "k", V1, Status.FAILED, "1")
     with pytest.raises(ValueError, match="no reason"):
         LedgerRecord(SOURCE, Stage.TEXT, "k", V1, Status.DONE, "1", reason="x")
+
+
+def test_a_submitted_record_needs_its_batch_job_and_has_no_reason_or_output():
+    with pytest.raises(ValueError, match="batch job"):
+        LedgerRecord(SOURCE, Stage.CHUNK, "k", V1, Status.SUBMITTED, "1")
+    with pytest.raises(ValueError, match="no reason"):
+        LedgerRecord(SOURCE, Stage.CHUNK, "k", V1, Status.SUBMITTED, "1", batch_job="j", reason="x")
+    with pytest.raises(ValueError, match="no reason"):
+        LedgerRecord(SOURCE, Stage.CHUNK, "k", V1, Status.SUBMITTED, "1", batch_job="j", output_location="s3://x")
 
 
 def test_a_document_version_is_the_utc_time_and_needs_a_timezone():

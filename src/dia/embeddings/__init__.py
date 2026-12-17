@@ -18,11 +18,14 @@ from dia.embeddings.bedrock_batch_client import (
     BatchEmbeddingRequest,
     BatchEmbeddingResult,
     BatchJob,
+    BatchWaitTimeoutError,
     JobState,
+    JobStatus,
     collect_batch_embeddings,
     embed_with_batch_jobs,
     get_job_state,
     submit_batch_embeddings,
+    wait_for_jobs,
 )
 
 __all__ = [
@@ -31,9 +34,12 @@ __all__ = [
     "BatchEmbeddingRequest",
     "BatchEmbeddingResult",
     "BatchJob",
+    "BatchWaitTimeoutError",
     "JobState",
+    "JobStatus",
     "collect_batch_embeddings",
     "embed_with_batch_jobs",
     "get_job_state",
     "submit_batch_embeddings",
+    "wait_for_jobs",
 ]

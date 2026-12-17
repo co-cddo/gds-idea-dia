@@ -3,7 +3,8 @@
 The steps are separate, so a caller can submit, go away, and collect later:
 
     submit_batch_embeddings(requests, ...)  -> jobs     upload the input, start the jobs
-    get_job_state(job, ...)                 -> state    ask Bedrock how a job is doing
+    get_job_state(job, ...)                 -> status   ask Bedrock how a job is doing
+    wait_for_jobs(jobs, ...)                -> statuses wait for every job to stop running, up to a limit
     collect_batch_embeddings(job, ...)      -> results  read a finished job's output
     embed_with_batch_jobs(requests, ...)    -> results  all three, waiting in between
 
@@ -27,6 +28,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+from botocore.exceptions import ClientError
+
 logger = logging.getLogger(__name__)
 
 # Bedrock's own minimum number of records in one batch inference job.
@@ -44,6 +47,11 @@ _PADDING_ID_PREFIX = "pad-"
 
 _RUNNING_STATUSES = {"Submitted", "Validating", "Scheduled", "InProgress", "Stopping"}
 _SUCCEEDED_STATUSES = {"Completed", "PartiallyCompleted"}
+_UNKNOWN_JOB_CODE = "ResourceNotFoundException"
+
+# How long to wait for jobs before giving the run back. Bedrock batch jobs can take up to a day.
+DEFAULT_MAX_WAIT_SECONDS = 6 * 60 * 60
+DEFAULT_POLL_SECONDS = 30.0
 
 
 class JobState(StrEnum):
@@ -51,12 +59,33 @@ class JobState(StrEnum):
 
     RUNNING = "running"
     SUCCEEDED = "succeeded"
-    FAILED = "failed"
+    FAILED = "failed"  # Bedrock says Failed, Stopped or Expired
+    LOST = "lost"  # Bedrock has no record of the job
 
 
 class BatchEmbeddingJobError(Exception):
-    """A batch job ended Failed, Stopped or Expired. A PartiallyCompleted job is not an error:
-    its good records are still returned."""
+    """A batch job ended Failed, Stopped or Expired, or Bedrock no longer knows it. A PartiallyCompleted
+    job is not an error: its good records are still returned."""
+
+
+class BatchWaitTimeoutError(Exception):
+    """The jobs were still running when the wait limit passed. They keep running: collect them later.
+
+    Attributes:
+        still_running: The jobs that had not finished.
+    """
+
+    def __init__(self, still_running: "list[BatchJob]", waited_seconds: float) -> None:
+        super().__init__(f"{len(still_running)} batch job(s) still running after {waited_seconds:.0f} seconds")
+        self.still_running = still_running
+
+
+@dataclass(frozen=True)
+class JobStatus:
+    """What Bedrock says about a job: its state, and Bedrock's own words for why when it is not good."""
+
+    state: JobState
+    detail: str = ""
 
 
 @dataclass(frozen=True)
@@ -228,19 +257,62 @@ def submit_batch_embeddings(
     return jobs
 
 
-def get_job_state(job: BatchJob, *, bedrock_client) -> JobState:
+def get_job_state(job: BatchJob, *, bedrock_client) -> JobStatus:
     """Ask Bedrock how `job` is doing.
 
-    Raises:
-        BatchEmbeddingJobError: The job Failed, was Stopped, or Expired.
+    A job that ended Failed, Stopped or Expired is `FAILED`, and one Bedrock has no record of (it is
+    only kept for a while) is `LOST`. Neither raises: what to do about it is the caller's decision.
+    Any other error from Bedrock, such as no permission, is raised.
     """
-    response = bedrock_client.get_model_invocation_job(jobIdentifier=job.job_arn)
+    try:
+        response = bedrock_client.get_model_invocation_job(jobIdentifier=job.job_arn)
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") == _UNKNOWN_JOB_CODE:
+            return JobStatus(JobState.LOST, f"Bedrock has no job {job.job_arn}")
+        raise
     status: str = response["status"]
     if status in _RUNNING_STATUSES:
-        return JobState.RUNNING
+        return JobStatus(JobState.RUNNING)
     if status in _SUCCEEDED_STATUSES:
-        return JobState.SUCCEEDED
-    raise BatchEmbeddingJobError(f"batch job ended: arn={job.job_arn} status={status} {response.get('message', '')}")
+        return JobStatus(JobState.SUCCEEDED)
+    return JobStatus(JobState.FAILED, f"status {status}: {response.get('message', '')}".strip())
+
+
+def wait_for_jobs(
+    jobs: Sequence[BatchJob],
+    *,
+    bedrock_client,
+    poll_interval_seconds: float = DEFAULT_POLL_SECONDS,
+    max_wait_seconds: float = DEFAULT_MAX_WAIT_SECONDS,
+) -> list[JobStatus]:
+    """Wait until no job is running, polling them all together.
+
+    Args:
+        jobs: The jobs to wait for.
+        bedrock_client: A `bedrock` client.
+        poll_interval_seconds: Time between rounds of asking Bedrock.
+        max_wait_seconds: How long to wait in total.
+
+    Returns:
+        The final status of each job, in order. None is `RUNNING`.
+
+    Raises:
+        BatchWaitTimeoutError: Some jobs were still running at the limit. They carry on running.
+    """
+    started: float = time.monotonic()
+    statuses: dict[str, JobStatus] = {}
+    while True:
+        for job in jobs:
+            if job.job_arn not in statuses:
+                status: JobStatus = get_job_state(job, bedrock_client=bedrock_client)
+                if status.state is not JobState.RUNNING:
+                    statuses[job.job_arn] = status
+        if len(statuses) == len(jobs):
+            return [statuses[job.job_arn] for job in jobs]
+        waited: float = time.monotonic() - started
+        if waited + poll_interval_seconds > max_wait_seconds:
+            raise BatchWaitTimeoutError([job for job in jobs if job.job_arn not in statuses], waited)
+        time.sleep(poll_interval_seconds)
 
 
 def collect_batch_embeddings(job: BatchJob, *, bucket: str, s3_client) -> list[BatchEmbeddingResult]:
@@ -281,7 +353,8 @@ def embed_with_batch_jobs(
     key_prefix: str,
     bedrock_client,
     s3_client,
-    poll_interval_seconds: float = 30.0,
+    poll_interval_seconds: float = DEFAULT_POLL_SECONDS,
+    max_wait_seconds: float = DEFAULT_MAX_WAIT_SECONDS,
     max_records_per_job: int = DEFAULT_MAX_RECORDS_PER_JOB,
     max_bytes_per_job: int = DEFAULT_MAX_BYTES_PER_JOB,
     on_submit: Callable[[list[BatchJob]], None] | None = None,
@@ -293,7 +366,8 @@ def embed_with_batch_jobs(
 
     Raises:
         ValueError: Two requests have the same token.
-        BatchEmbeddingJobError: A job Failed, was Stopped, or Expired.
+        BatchEmbeddingJobError: A job Failed, was Stopped or Expired, or Bedrock lost it.
+        BatchWaitTimeoutError: A job was still running after `max_wait_seconds`. It carries on running.
     """
     jobs: list[BatchJob] = submit_batch_embeddings(
         requests,
@@ -308,10 +382,17 @@ def embed_with_batch_jobs(
     )
     if on_submit is not None:
         on_submit(jobs)
+    statuses: list[JobStatus] = wait_for_jobs(
+        jobs,
+        bedrock_client=bedrock_client,
+        poll_interval_seconds=poll_interval_seconds,
+        max_wait_seconds=max_wait_seconds,
+    )
+    for job, status in zip(jobs, statuses, strict=True):
+        if status.state is not JobState.SUCCEEDED:
+            raise BatchEmbeddingJobError(f"batch job did not finish: arn={job.job_arn} {status.detail}")
     by_token: dict[str, BatchEmbeddingResult] = {}
     for job in jobs:
-        while get_job_state(job, bedrock_client=bedrock_client) is JobState.RUNNING:
-            time.sleep(poll_interval_seconds)
         for result in collect_batch_embeddings(job, bucket=bucket, s3_client=s3_client):
             by_token[result.token] = result
     return [by_token[request.token] for request in requests]

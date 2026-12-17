@@ -62,6 +62,7 @@ class Stage(StrEnum):
 class Status(StrEnum):
     """How a stage ended for a document."""
 
+    SUBMITTED = "submitted"
     DONE = "done"
     FAILED = "failed"
 
@@ -97,6 +98,8 @@ class LedgerRecord:
         code_version: The version of this code that did the work.
         reason: Why it failed. Set only when it failed.
         output_location: Where the stage wrote its output, such as an S3 URI. Set when it is done.
+        batch_job: Where to find the Bedrock batch job the document is in (the S3 location of its manifest).
+            Set when it is submitted, and kept when it is done.
         recorded_at: When the record was made.
     """
 
@@ -108,6 +111,7 @@ class LedgerRecord:
     code_version: str
     reason: str | None = None
     output_location: str | None = None
+    batch_job: str | None = None
     recorded_at: dt.datetime = field(default_factory=lambda: dt.datetime.now(dt.UTC))
 
     def __post_init__(self) -> None:
@@ -117,6 +121,10 @@ class LedgerRecord:
             raise ValueError("a failed record needs a reason")
         if self.status is Status.DONE and self.reason:
             raise ValueError("a done record has no reason")
+        if self.status is Status.SUBMITTED and not self.batch_job:
+            raise ValueError("a submitted record needs the batch job it is in")
+        if self.status is Status.SUBMITTED and (self.reason or self.output_location):
+            raise ValueError("a submitted record has no reason and no output yet")
 
     @classmethod
     def done(
@@ -128,9 +136,30 @@ class LedgerRecord:
         *,
         code_version: str,
         output_location: str | None = None,
+        batch_job: str | None = None,
     ) -> LedgerRecord:
         """A record that the stage finished and its output is written."""
-        return cls(source, stage, document_key, version, Status.DONE, code_version, output_location=output_location)
+        return cls(
+            source,
+            stage,
+            document_key,
+            version,
+            Status.DONE,
+            code_version,
+            output_location=output_location,
+            batch_job=batch_job,
+        )
+
+    @classmethod
+    def submitted(
+        cls, source: str, stage: Stage, document_key: str, version: str, *, code_version: str, batch_job: str
+    ) -> LedgerRecord:
+        """A record that the document is in a batch job that has been started and not yet collected.
+
+        It is not a claim that any output exists: the document is still pending, and the next run
+        collects the job instead of starting another.
+        """
+        return cls(source, stage, document_key, version, Status.SUBMITTED, code_version, batch_job=batch_job)
 
     @classmethod
     def failed(
@@ -171,6 +200,8 @@ def _to_item(record: LedgerRecord) -> dict[str, str]:
         item["reason"] = record.reason
     if record.output_location is not None:
         item["output_location"] = record.output_location
+    if record.batch_job is not None:
+        item["batch_job"] = record.batch_job
     return item
 
 
@@ -184,6 +215,7 @@ def _from_item(item: Mapping[str, Any]) -> LedgerRecord:
         code_version=item["code_version"],
         reason=item.get("reason"),
         output_location=item.get("output_location"),
+        batch_job=item.get("batch_job"),
         recorded_at=dt.datetime.fromisoformat(item["recorded_at"]),
     )
 
@@ -198,7 +230,8 @@ def pending(versions: Mapping[str, str], records: Iterable[LedgerRecord], *, ret
 
     Returns:
         The keys to do, in the order of `versions`. A document is left out if it is done at its
-        current version, or failed at it and `retry_failed` is not set.
+        current version, or failed at it and `retry_failed` is not set. One that is only submitted
+        is still to do: its job may have been lost, and a stage that can collect jobs does that first.
     """
     skip = {Status.DONE} if retry_failed else {Status.DONE, Status.FAILED}
     settled = {(record.document_key, record.version) for record in records if record.status in skip}

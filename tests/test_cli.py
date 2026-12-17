@@ -102,8 +102,8 @@ def test_pipeline_ledger_list_shows_a_stages_records_and_failure_reasons(pipelin
     assert result.exit_code == 0
     assert "Table:  dia-pipeline-ledger-dev" in result.output
     assert "Count:  2" in result.output
-    assert "done   files/a.pdf  2026-11-24T10:15:00Z  1.0  s3://o/a" in result.output
-    assert "failed files/b.pdf  2026-11-24T10:15:00Z  1.0  no text found" in result.output
+    assert "done      files/a.pdf  2026-11-24T10:15:00Z  1.0  s3://o/a" in result.output
+    assert "failed    files/b.pdf  2026-11-24T10:15:00Z  1.0  no text found" in result.output
     assert "files/z.pdf" not in result.output
 
 
@@ -146,6 +146,19 @@ def test_pipeline_ledger_commands_reject_a_source_that_is_not_a_graph_source(pip
     assert "dbr_reports" not in plain
 
 
+def _submitted_record():
+    from dia.pipeline_ledger import LedgerRecord, Stage
+
+    return LedgerRecord.submitted(
+        "gats_business_cases",
+        Stage.CHUNK,
+        "files/s.pdf",
+        "2026-11-24T10:15:00Z",
+        code_version="1.0",
+        batch_job="s3://b/m.json",
+    )
+
+
 def test_pipeline_ledger_status_counts_done_and_failed_per_stage(pipeline_ledger):
     pipeline_ledger.record(_ledger_records())
 
@@ -153,9 +166,26 @@ def test_pipeline_ledger_status_counts_done_and_failed_per_stage(pipeline_ledger
 
     assert result.exit_code == 0
     lines = {line.split()[0]: line.split()[1:] for line in result.output.splitlines() if line.startswith("  ")}
-    assert lines["text"] == ["1", "1"]
-    assert lines["chunk"] == ["1", "0"]
-    assert lines["load"] == ["0", "0"]
+    assert lines["text"] == ["1", "1", "0"]
+    assert lines["chunk"] == ["1", "0", "0"]
+    assert lines["load"] == ["0", "0", "0"]
+
+
+def test_pipeline_ledger_status_counts_submitted_documents_apart_from_failed_ones(pipeline_ledger):
+    pipeline_ledger.record([_submitted_record()])
+
+    result = runner.invoke(app, ["pipeline", "ledger", "status", "--source", "gats_business_cases"])
+
+    lines = {line.split()[0]: line.split()[1:] for line in result.output.splitlines() if line.startswith("  ")}
+    assert lines["chunk"] == ["0", "0", "1"]
+
+
+def test_pipeline_ledger_list_shows_the_batch_job_of_a_submitted_document(pipeline_ledger):
+    pipeline_ledger.record([_submitted_record()])
+
+    result = runner.invoke(app, ["pipeline", "ledger", "list", "-s", "gats_business_cases", "--stage", "chunk"])
+
+    assert "submitted files/s.pdf  2026-11-24T10:15:00Z  1.0  s3://b/m.json" in result.output
 
 
 # ---------------------------------------------------------------------------

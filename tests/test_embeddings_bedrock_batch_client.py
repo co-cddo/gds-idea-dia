@@ -4,18 +4,21 @@ import json
 
 import boto3
 import pytest
+from botocore.exceptions import ClientError
 from moto import mock_aws
 
 from dia.embeddings.bedrock_batch_client import (
     BEDROCK_MIN_BATCH_SIZE,
     BatchEmbeddingJobError,
     BatchEmbeddingRequest,
+    BatchWaitTimeoutError,
     JobState,
     collect_batch_embeddings,
     embed_with_batch_jobs,
     get_job_state,
     split_into_jobs,
     submit_batch_embeddings,
+    wait_for_jobs,
 )
 
 BUCKET = "test-batch-embeddings-bucket"
@@ -43,6 +46,7 @@ class FakeBedrock:
         self.created: list[dict] = []
         self.statuses: dict[str, list[str]] = {}
         self.messages: dict[str, str] = {}
+        self.errors: dict[str, Exception] = {}
         self.polls = 0
 
     def create_model_invocation_job(self, **kwargs) -> dict:
@@ -52,6 +56,8 @@ class FakeBedrock:
 
     def get_model_invocation_job(self, jobIdentifier: str) -> dict:  # noqa: N803 - boto3's kwarg name
         self.polls += 1
+        if jobIdentifier in self.errors:
+            raise self.errors[jobIdentifier]
         script = self.statuses.get(jobIdentifier, ["Completed"])
         status = script.pop(0) if len(script) > 1 else script[0]
         return {"status": status, "message": self.messages.get(jobIdentifier, "")}
@@ -197,23 +203,96 @@ class TestGetJobState:
         bedrock, batch_job = job
         bedrock.statuses[batch_job.job_arn] = [status]
 
-        assert get_job_state(batch_job, bedrock_client=bedrock) is JobState.RUNNING
+        assert get_job_state(batch_job, bedrock_client=bedrock).state is JobState.RUNNING
 
     @pytest.mark.parametrize("status", ["Completed", "PartiallyCompleted"])
     def test_succeeded(self, job, status):
         bedrock, batch_job = job
         bedrock.statuses[batch_job.job_arn] = [status]
 
-        assert get_job_state(batch_job, bedrock_client=bedrock) is JobState.SUCCEEDED
+        assert get_job_state(batch_job, bedrock_client=bedrock).state is JobState.SUCCEEDED
 
     @pytest.mark.parametrize("status", ["Failed", "Stopped", "Expired"])
-    def test_a_job_that_ended_badly_raises_with_its_message(self, job, status):
+    def test_a_job_that_ended_badly_is_failed_with_bedrocks_message_and_does_not_raise(self, job, status):
         bedrock, batch_job = job
         bedrock.statuses[batch_job.job_arn] = [status]
         bedrock.messages[batch_job.job_arn] = "model not available"
 
-        with pytest.raises(BatchEmbeddingJobError, match=f"{status}.*model not available"):
+        result = get_job_state(batch_job, bedrock_client=bedrock)
+
+        assert result.state is JobState.FAILED
+        assert status in result.detail and "model not available" in result.detail
+
+    def test_a_job_bedrock_no_longer_knows_is_lost(self, job):
+        bedrock, batch_job = job
+        bedrock.errors[batch_job.job_arn] = ClientError({"Error": {"Code": "ResourceNotFoundException"}}, "GetJob")
+
+        result = get_job_state(batch_job, bedrock_client=bedrock)
+
+        assert result.state is JobState.LOST
+        assert batch_job.job_arn in result.detail
+
+    def test_any_other_error_is_raised(self, job):
+        bedrock, batch_job = job
+        bedrock.errors[batch_job.job_arn] = ClientError({"Error": {"Code": "AccessDeniedException"}}, "GetJob")
+
+        with pytest.raises(ClientError):
             get_job_state(batch_job, bedrock_client=bedrock)
+
+
+class TestWaitForJobs:
+    @pytest.fixture
+    def clock(self, monkeypatch):
+        """A fake clock: sleeping moves time on, and nothing really waits."""
+        now = [0.0]
+        monkeypatch.setattr("dia.embeddings.bedrock_batch_client.time.monotonic", lambda: now[0])
+        monkeypatch.setattr(
+            "dia.embeddings.bedrock_batch_client.time.sleep", lambda seconds: now.__setitem__(0, now[0] + seconds)
+        )
+        return now
+
+    def _two_jobs(self, s3_client):
+        bedrock = FakeBedrock()
+        return bedrock, _submit(bedrock, s3_client, _requests(130), max_records_per_job=120)
+
+    def test_returns_each_jobs_final_status_in_order(self, s3_client, clock):
+        bedrock, (first, second) = self._two_jobs(s3_client)
+        bedrock.statuses[first.job_arn] = ["InProgress", "InProgress", "Completed"]
+        bedrock.statuses[second.job_arn] = ["Failed"]
+
+        statuses = wait_for_jobs([first, second], bedrock_client=bedrock, poll_interval_seconds=10)
+
+        assert [s.state for s in statuses] == [JobState.SUCCEEDED, JobState.FAILED]
+        assert clock[0] == 20
+
+    def test_a_job_that_has_finished_is_not_asked_about_again(self, s3_client, clock):
+        bedrock, (first, second) = self._two_jobs(s3_client)
+        bedrock.statuses[second.job_arn] = ["InProgress", "InProgress", "InProgress", "Completed"]
+
+        wait_for_jobs([first, second], bedrock_client=bedrock, poll_interval_seconds=10)
+
+        assert bedrock.polls == 1 + 4
+
+    def test_stops_waiting_at_the_limit_and_names_the_jobs_still_running(self, s3_client, clock):
+        bedrock, (first, second) = self._two_jobs(s3_client)
+        bedrock.statuses[second.job_arn] = ["InProgress"]
+
+        with pytest.raises(BatchWaitTimeoutError) as raised:
+            wait_for_jobs([first, second], bedrock_client=bedrock, poll_interval_seconds=60, max_wait_seconds=300)
+
+        assert raised.value.still_running == [second]
+        assert clock[0] <= 300
+
+    def test_a_lost_job_ends_the_wait_for_it(self, s3_client, clock):
+        bedrock, (first, _second) = self._two_jobs(s3_client)
+        bedrock.errors[first.job_arn] = ClientError({"Error": {"Code": "ResourceNotFoundException"}}, "GetJob")
+
+        statuses = wait_for_jobs([first], bedrock_client=bedrock, poll_interval_seconds=10)
+
+        assert statuses[0].state is JobState.LOST
+
+    def test_no_jobs_return_at_once(self, clock):
+        assert wait_for_jobs([], bedrock_client=FakeBedrock()) == []
 
 
 class TestCollect:
@@ -311,6 +390,44 @@ class TestEmbedWithBatchJobs:
 
         assert [r.embedding for r in results] == [[0.0], [1.0], [2.0], [3.0]]
         assert slept == [7, 7]
+
+    def test_a_lost_job_raises(self, s3_client, monkeypatch):
+        monkeypatch.setattr("dia.embeddings.bedrock_batch_client.time.sleep", lambda _: None)
+        bedrock = FakeBedrock()
+        original = bedrock.create_model_invocation_job
+
+        def create_then_lose(**kwargs):
+            response = original(**kwargs)
+            bedrock.errors[response["jobArn"]] = ClientError({"Error": {"Code": "ResourceNotFoundException"}}, "GetJob")
+            return response
+
+        bedrock.create_model_invocation_job = create_then_lose
+
+        with pytest.raises(BatchEmbeddingJobError, match="did not finish"):
+            embed_with_batch_jobs(
+                _requests(2), model_id=MODEL_ID, role_arn=ROLE_ARN, bucket=BUCKET, key_prefix=PREFIX,
+                bedrock_client=bedrock, s3_client=s3_client,
+            )  # fmt: skip
+
+    def test_a_job_still_running_at_the_limit_raises_a_timeout_and_is_left_running(self, s3_client, monkeypatch):
+        monkeypatch.setattr("dia.embeddings.bedrock_batch_client.time.sleep", lambda _: None)
+        bedrock = FakeBedrock()
+        original = bedrock.create_model_invocation_job
+
+        def create_running(**kwargs):
+            response = original(**kwargs)
+            bedrock.statuses[response["jobArn"]] = ["InProgress"]
+            return response
+
+        bedrock.create_model_invocation_job = create_running
+
+        with pytest.raises(BatchWaitTimeoutError) as raised:
+            embed_with_batch_jobs(
+                _requests(2), model_id=MODEL_ID, role_arn=ROLE_ARN, bucket=BUCKET, key_prefix=PREFIX,
+                bedrock_client=bedrock, s3_client=s3_client, poll_interval_seconds=30, max_wait_seconds=0,
+            )  # fmt: skip
+
+        assert len(raised.value.still_running) == 1
 
     def test_a_failed_job_raises(self, s3_client, monkeypatch):
         monkeypatch.setattr("dia.embeddings.bedrock_batch_client.time.sleep", lambda _: None)
