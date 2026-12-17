@@ -135,14 +135,14 @@ it; before that the task stops with "No such command". Try it with a local run f
 ```bash
 uv run dia pipeline text --limit 2                       # a local text run first, so there is something to chunk
 uv run dia pipeline chunk --limit 2 --input local        # chunk what that run left in ./output/
-uv run dia pipeline chunk --limit 2                      # chunk the real text outputs (read only)
+uv run dia pipeline chunk --limit 2                      # chunk the real text outputs (read only; needs AWS credentials)
 ```
 
 Plan: `docs/plans/chunk-stage.md`. It takes the text stage's done records, newest first, skips what
 this stage already has at that version, and for each document reads its text output, embeds the
 sentence windows with on-demand Titan calls (about 12 seconds a document), cuts the chunks and writes
 one JSON per document to `./output/chunks/gats_business_cases/`. It works on a copy of the ledger
-and writes nothing else. `--limit` is required and counts documents attempted; `--ignore-ledger` and
+and writes nothing else. A local run must have `--limit`, which counts the documents it attempts; `--ignore-ledger` and
 `--retry-failed` work as for the text stage. There is no `--remote` yet.
 
 What happens when something goes wrong:

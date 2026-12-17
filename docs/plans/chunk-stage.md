@@ -96,13 +96,13 @@ counts as lost and is submitted again.
 ## Output format
 
 ```
-key, version, source_name, settings (fingerprint of the chunking settings),
+key, version, source_name, fingerprint (of the chunking settings),
 code_version, chunked_at, chunks: [TextNode.to_dict(), ...]
 ```
 
 `TextNode.to_dict()` is what the toolkit's batch extractors read. Each source carries
 `add_versioning_info(id_fields=["key"])`, ready for load. Empty chunks are dropped. The
-settings fingerprint is stored in the file, not the path: stale settings are Milestone D.
+fingerprint is stored in the file, not the path: stale settings are Milestone D.
 
 ## The command
 
