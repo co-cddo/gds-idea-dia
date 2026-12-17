@@ -35,14 +35,14 @@ class ChunkOutput:
 
     Written to `{source_name}/{key}.json` via an OutputWriter. `chunks` holds
     `TextNode.to_dict()` payloads, the format the graphrag-toolkit's batch extractors
-    read back with `TextNode.from_json`. `settings` is `ChunkingConfig.fingerprint`
-    for the settings that made the chunks, so a later change of settings can be seen.
+    read back with `TextNode.from_json`. `fingerprint` is `ChunkingConfig.fingerprint`
+    of the settings that made the chunks, so a later change of settings can be seen.
     """
 
     key: str
     source_name: str
     version: str
-    settings: str
+    fingerprint: str
     code_version: str
     chunked_at: str
     chunks: list[dict]

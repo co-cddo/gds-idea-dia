@@ -68,6 +68,10 @@ class _SimilarityOnly(BaseEmbedding):
 
 @cache
 def _sentence_splitter(config: ChunkingConfig) -> SentenceSplitter:
+    """The first-stage splitter for `config`, built once and reused for every document.
+
+    Only the stage's own thread calls it; the embedding threads never do.
+    """
     return SentenceSplitter(
         chunk_size=config.sentence_chunk_size,
         chunk_overlap=config.sentence_chunk_overlap,
@@ -76,6 +80,10 @@ def _sentence_splitter(config: ChunkingConfig) -> SentenceSplitter:
 
 @cache
 def _semantic_splitter(config: ChunkingConfig) -> SemanticSplitterNodeParser:
+    """The semantic splitter for `config`, built once and reused for every document.
+
+    It never embeds: `replay` gives it the vectors.
+    """
     return SemanticSplitterNodeParser(
         embed_model=_SimilarityOnly(),
         buffer_size=config.semantic_buffer_size,
@@ -96,11 +104,13 @@ def build_windows(text: str, config: ChunkingConfig) -> WindowedText:
     Returns:
         The windows to embed, in `WindowedText.windows`.
     """
-    pieces = _sentence_splitter(config).split_text(text)
+    pieces: list[str] = _sentence_splitter(config).split_text(text)
     if not config.use_semantic_splitting:
         return WindowedText(pieces=pieces, groups=[])
     splitter = _semantic_splitter(config)
-    groups = [splitter._build_sentence_groups(splitter.sentence_splitter(piece)) for piece in pieces]
+    groups: list[list[SentenceCombination]] = [
+        splitter._build_sentence_groups(splitter.sentence_splitter(piece)) for piece in pieces
+    ]
     return WindowedText(pieces=pieces, groups=groups)
 
 

@@ -23,9 +23,11 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 
+from llama_index.core.schema import TextNode
+
 from dia.chunking.embedder import DocumentEmbeddingError
 from dia.chunking.nodes import build_chunks
-from dia.chunking.semantic import build_windows, replay
+from dia.chunking.semantic import WindowedText, build_windows, replay
 from dia.config import ChunkingConfig
 from dia.pipeline.models import ChunkOutput, TextExtractionOutput
 from dia.pipeline.text_reader import TextOutputMissingError, read_text_output
@@ -103,7 +105,7 @@ def run_chunk_stage(
         embed: Gives one vector per text, in order. Raises `DocumentEmbeddingError` for a
             problem with the texts themselves; anything else it raises stops the run.
         config: The chunking settings.
-        embeddings_model: The model `embed` uses, recorded in the output's settings hash.
+        embeddings_model: The model `embed` uses, recorded in the output's fingerprint.
         code_version: The version of this code, recorded with each output and record.
         read_output: Reads a text output from its `output_location`.
         limit: Attempt at most this many documents, newest first.
@@ -121,24 +123,24 @@ def run_chunk_stage(
         raise ValueError("limit must be at least 1")
 
     summary = ChunkRunSummary()
-    latest = _latest_text_records(text_records)
-    summary.text_done = len(latest)
-    with_output = {key: r for key, r in latest.items() if r.output_location}
-    summary.no_text_output = len(latest) - len(with_output)
+    records_by_key: dict[str, LedgerRecord] = _latest_text_records(text_records)
+    summary.text_done = len(records_by_key)
+    with_output = {key: r for key, r in records_by_key.items() if r.output_location}
+    summary.no_text_output = len(records_by_key) - len(with_output)
 
     versions = {
         key: r.version for key, r in sorted(with_output.items(), key=lambda item: item[1].version, reverse=True)
     }
     todo = pending(versions, ledger.records(source, Stage.CHUNK), retry_failed=retry_failed)
     summary.already_done = len(versions) - len(todo)
-    settings = config.fingerprint(embeddings_model)
+    fingerprint: str = config.fingerprint(embeddings_model)
 
     for key in todo:
         if limit is not None and summary.attempted >= limit:
             break
         text_record = with_output[key]
         try:
-            text_output = read_output(text_record.output_location)
+            text_output: TextExtractionOutput = read_output(text_record.output_location)
         except TextOutputMissingError:
             logger.warning("no text output for %s at %s", key, text_record.output_location)
             summary.text_missing.append(key)
@@ -149,12 +151,12 @@ def run_chunk_stage(
             continue
 
         summary.attempted += 1
-        split = build_windows(text_output.text, config)
+        split: WindowedText = build_windows(text_output.text, config)
         try:
             vectors = embed(split.windows) if split.windows else []
         except DocumentEmbeddingError as error:
             logger.warning("could not embed %s: %s", key, error)
-            summary.failed.append((key, f"DocumentEmbeddingError: {error}"))
+            summary.failed.append((key, str(error)))
             ledger.record(
                 [
                     LedgerRecord.failed(
@@ -165,7 +167,7 @@ def run_chunk_stage(
             continue
         summary.windows += len(split.windows)
 
-        nodes = build_chunks(text_output, replay(split, vectors, config))
+        nodes: list[TextNode] = build_chunks(text_output, replay(split, vectors, config))
         if not nodes:
             logger.warning("no chunks for %s", key)
             summary.failed.append((key, "no chunks"))
@@ -182,7 +184,7 @@ def run_chunk_stage(
             key=key,
             source_name=source,
             version=text_output.version,
-            settings=settings,
+            fingerprint=fingerprint,
             code_version=code_version,
             chunked_at=datetime.now(tz=UTC).isoformat(),
             chunks=[node.to_dict() for node in nodes],

@@ -91,7 +91,7 @@ def test_chunk_output_is_a_frozen_plain_record():
         key="files/a.pdf",
         source_name="source",
         version="v1",
-        settings="1a2b3c4d",
+        fingerprint="1a2b3c4d",
         code_version="0.1.18",
         chunked_at="2026-12-16T10:00:00+00:00",
         chunks=[{"id_": "aws::1:2:3", "text": "Hello."}],
@@ -99,4 +99,4 @@ def test_chunk_output_is_a_frozen_plain_record():
 
     assert asdict(output)["chunks"] == [{"id_": "aws::1:2:3", "text": "Hello."}]
     with pytest.raises(AttributeError):
-        output.settings = "other"
+        output.fingerprint = "other"

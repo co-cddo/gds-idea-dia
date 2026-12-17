@@ -9,8 +9,9 @@ import pytest
 from llama_index.core.schema import TextNode
 from moto import mock_aws
 
+from dia.chunking.embedder import DocumentEmbeddingError
 from dia.config import ChunkingConfig
-from dia.pipeline.chunk_stage import DocumentEmbeddingError, run_chunk_stage
+from dia.pipeline.chunk_stage import run_chunk_stage
 from dia.pipeline.models import TextExtractionOutput
 from dia.pipeline.text_reader import TextOutputMissingError, read_text_output
 from dia.pipeline_ledger import LedgerRecord, LocalLedger, Stage, Status
@@ -125,7 +126,7 @@ def test_a_document_is_chunked_written_and_recorded(world, ledger, writer):
 
     assert (summary.done, summary.failed, summary.windows) == (1, [], 12)
     payload = writer.written[f"{SOURCE}/files/a.pdf.json"]
-    assert (payload["key"], payload["version"], payload["settings"]) == (
+    assert (payload["key"], payload["version"], payload["fingerprint"]) == (
         "files/a.pdf",
         NEW,
         CONFIG.fingerprint(MODEL),
@@ -230,7 +231,7 @@ def test_a_document_that_cannot_be_embedded_is_recorded_failed_and_the_run_goes_
     summary = _run(world, ledger, writer, Embedder(fail_on="BAD"))
 
     assert summary.done == 1
-    assert summary.failed == [("files/bad.pdf", "DocumentEmbeddingError: a window is over the limit")]
+    assert summary.failed == [("files/bad.pdf", "a window is over the limit")]
     record = _chunk_records(ledger)[("files/bad.pdf", NEW)]
     assert (record.status, record.reason) == (Status.FAILED, "a window is over the limit")
     assert f"{SOURCE}/files/bad.pdf.json" not in writer.written

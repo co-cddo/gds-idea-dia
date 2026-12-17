@@ -7,7 +7,7 @@ import threading
 import pytest
 from botocore.exceptions import ClientError
 
-from dia.chunking.embedder import DocumentEmbeddingError, TitanEmbedder
+from dia.chunking.embedder import CONCURRENCY, DocumentEmbeddingError, TitanEmbedder, bedrock_client_config
 
 
 def _error(code: str, message: str = "boom") -> ClientError:
@@ -69,3 +69,10 @@ def test_any_other_error_is_not_hidden(code):
         TitanEmbedder(bedrock, model_id="m")(["x"])
 
     assert raised.value.response["Error"]["Code"] == code
+
+
+def test_the_client_has_a_connection_for_every_call_in_flight():
+    config = bedrock_client_config()
+
+    assert config.max_pool_connections == CONCURRENCY
+    assert config.retries["mode"] == "adaptive"

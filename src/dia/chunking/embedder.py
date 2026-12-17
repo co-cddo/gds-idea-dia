@@ -22,7 +22,7 @@ def bedrock_client_config() -> Config:
     """The botocore config for the `bedrock-runtime` client given to `TitanEmbedder`."""
     return Config(
         retries={"max_attempts": MAX_ATTEMPTS, "mode": "adaptive"},
-        max_pool_connections=CONCURRENCY * 2,
+        max_pool_connections=CONCURRENCY,
         read_timeout=READ_TIMEOUT_SECONDS,
     )
 
