@@ -242,36 +242,16 @@ def test_the_task_gets_the_options_but_never_remote_or_yes():
 # --- inside a task ---
 
 
-class FakeBatchEmbedder:
-    """Stands in for `BatchEmbedder`: hash vectors, and a count of jobs and padding like the real one."""
-
-    made: list["FakeBatchEmbedder"] = []
-
-    def __init__(self, **kwargs):
-        self.kwargs = kwargs
-        self.jobs = self.padding = 0
-        FakeBatchEmbedder.made.append(self)
-
-    def __call__(self, texts):
-        self.jobs += 1
-        self.padding += max(0, 100 - len(texts))
-        return [[b / 255 for b in hashlib.sha256(t.encode()).digest()[:8]] for t in texts]
-
-
 @pytest.fixture
 def in_task(monkeypatch, tmp_path):
-    """A task in dev: the real text bucket and ledger are fakes, and the chunks bucket is empty."""
+    """A task in dev: the text bucket and its ledger are fakes, and the chunks bucket is empty."""
     monkeypatch.setenv(ECS_MARKER, "http://169.254.170.2/v4/x")
-    FakeBatchEmbedder.made = []
     names = Names(DEV)
     text_bucket, chunks_bucket = names(Bucket.TEXT_EXTRACTED), names(Bucket.CHUNKS)
     text_ledger = LocalLedger(tmp_path / "real-text-ledger")
-    config = SimpleNamespace(batch_role_arn="arn:aws:iam::000000000000:role/batch")
     with (
         mock_aws(),
-        patch("dia.chunking.embedder.BatchEmbedder", FakeBatchEmbedder),
         patch("dia.pipeline_ledger.DynamoLedger.from_names", return_value=text_ledger),
-        patch("dia.runtime_config.RuntimeConfig.load", return_value=config),
     ):
         s3 = boto3.client("s3", region_name="eu-west-2")
         for bucket in (text_bucket, chunks_bucket):
@@ -293,7 +273,7 @@ def in_task(monkeypatch, tmp_path):
         yield SimpleNamespace(s3=s3, chunks_bucket=chunks_bucket)
 
 
-def test_inside_a_task_it_uses_batch_jobs_the_real_ledger_and_the_chunks_bucket(in_task, chunk_ledger):
+def test_inside_a_task_it_uses_the_real_ledger_and_the_chunks_bucket(in_task, chunk_ledger):
     result = _run()
 
     assert result.exit_code == 0, result.output
@@ -303,13 +283,7 @@ def test_inside_a_task_it_uses_batch_jobs_the_real_ledger_and_the_chunks_bucket(
     assert not Path("output/chunks").exists()
     (record,) = chunk_ledger.records(SOURCE, Stage.CHUNK)
     assert record.output_location == f"s3://{in_task.chunks_bucket}/{SOURCE}/files/a.pdf.json"
-    (embedder,) = FakeBatchEmbedder.made
-    assert embedder.kwargs["role_arn"] == "arn:aws:iam::000000000000:role/batch"
-    assert embedder.kwargs["bucket"] == Names(DEV)(Bucket.BATCH)
-    assert embedder.kwargs["key_prefix"] == f"chunking/{SOURCE}"
-    out = _plain(result.output)
-    assert re.search(r"batch jobs:\s+1", out)
-    assert re.search(r"padding records \(thrown away\):\s+88", out)
+    assert f"Output:    s3://{in_task.chunks_bucket}/{SOURCE}/" in _plain(result.output)
 
 
 def test_inside_a_task_no_limit_is_fine_and_it_never_asks(in_task, chunk_ledger):
@@ -319,14 +293,13 @@ def test_inside_a_task_no_limit_is_fine_and_it_never_asks(in_task, chunk_ledger)
     assert "[y/N]" not in result.output
 
 
-def test_inside_a_task_a_failed_batch_job_stops_the_run(in_task, chunk_ledger):
-    from dia.embeddings import BatchEmbeddingJobError
+def test_inside_a_task_a_bedrock_error_stops_the_run_and_records_nothing(in_task, chunk_ledger):
+    FakeTitan.error = ClientError({"Error": {"Code": "AccessDeniedException", "Message": "no"}}, "InvokeModel")
 
-    with patch.object(FakeBatchEmbedder, "__call__", side_effect=BatchEmbeddingJobError("job ended: Failed")):
-        result = _run()
+    result = _run()
 
     assert result.exit_code == 1
-    assert "job ended: Failed" in _plain(result.output)
+    assert "The run stopped" in _plain(result.output)
     assert chunk_ledger.records(SOURCE, Stage.CHUNK) == []
 
 

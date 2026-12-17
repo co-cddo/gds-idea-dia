@@ -23,7 +23,6 @@ TASK_MODULES = [
     "dia.chunking.semantic",
     "dia.cli",
     "dia.cli_helpers",
-    "dia.embeddings",
     "dia.extractors",
     "dia.naming",
     "dia.pipeline.chunk_stage",

@@ -186,8 +186,6 @@ def test_the_newest_document_goes_first_and_limit_counts_attempts(world, ledger,
 def test_limit_must_be_at_least_one(world, ledger, writer):
     with pytest.raises(ValueError, match="limit"):
         ChunkRunOptions(limit=0)
-    with pytest.raises(ValueError, match="documents_per_embed"):
-        ChunkRunOptions(documents_per_embed=0)
 
 
 def test_failed_text_records_are_ignored(world, ledger, writer):
@@ -287,7 +285,7 @@ def test_records_are_saved_after_each_document(world, ledger, writer):
         return [_vector(t) for t in texts]
 
     with pytest.raises(RuntimeError):
-        _run(world, ledger, writer, embed_then_stop, documents_per_embed=1)
+        _run(world, ledger, writer, embed_then_stop)
 
     assert set(_chunk_records(ledger)) == {("files/a.pdf", NEW)}
 
@@ -366,53 +364,37 @@ def test_an_s3_location_needs_a_client():
         read_text_output("s3://out/src/a.json")
 
 
-class TestGroups:
-    """The windows of a group of documents go to `embed` in one call."""
+class TestEmbedding:
+    """Each document's windows go to `embed` in one call, and nothing else does."""
 
-    def _three_documents(self, world):
-        for name, version in (
-            ("a", "2026-11-03T00:00:00Z"),
-            ("b", "2026-11-02T00:00:00Z"),
-            ("c", "2026-11-01T00:00:00Z"),
-        ):
+    def test_each_document_is_embedded_on_its_own(self, world, ledger, writer):
+        for name, version in (("a", "2026-11-03T00:00:00Z"), ("b", "2026-11-02T00:00:00Z")):
             world.add(f"files/{name}.pdf", version)
-
-    def test_one_call_holds_every_documents_windows(self, world, ledger, writer):
-        self._three_documents(world)
         embedder = Embedder()
 
-        summary = _run(world, ledger, writer, embedder, documents_per_embed=10)
+        summary = _run(world, ledger, writer, embedder)
 
-        assert (summary.done, summary.embed_calls, summary.windows) == (3, 1, 36)
-        assert [len(c) for c in embedder.calls] == [36]
-
-    def test_a_smaller_group_means_more_calls(self, world, ledger, writer):
-        self._three_documents(world)
-        embedder = Embedder()
-
-        summary = _run(world, ledger, writer, embedder, documents_per_embed=2)
-
-        assert (summary.done, summary.embed_calls) == (3, 2)
-        assert [len(c) for c in embedder.calls] == [24, 12]
+        assert (summary.done, summary.windows) == (2, 24)
+        assert [len(c) for c in embedder.calls] == [12, 12]
 
     def test_each_document_gets_its_own_windows_back(self, world, ledger, writer):
         world.add("files/a.pdf", NEW, text="".join(f"Alpha sentence {i} here. " for i in range(8)))
         world.add("files/b.pdf", OLD, text="".join(f"Bravo sentence {i} here. " for i in range(8)))
 
-        _run(world, ledger, writer, documents_per_embed=10)
+        _run(world, ledger, writer)
 
         for name, word in (("a", "Alpha"), ("b", "Bravo")):
             chunks = writer.written[f"{SOURCE}/files/{name}.pdf.json"]["chunks"]
             assert all(word in c["text"] for c in chunks)
             assert not any(("Bravo" if word == "Alpha" else "Alpha") in c["text"] for c in chunks)
 
-    def test_one_bad_document_does_not_fail_the_others_in_its_group(self, world, ledger, writer):
+    def test_one_bad_document_does_not_fail_the_next(self, world, ledger, writer):
         world.add("files/bad.pdf", NEW, text=TEXT.replace("number 0", "number BAD"))
         world.add("files/good.pdf", OLD)
 
-        summary = _run(world, ledger, writer, Embedder(fail_on="BAD"), documents_per_embed=10)
+        summary = _run(world, ledger, writer, Embedder(fail_on="BAD"))
 
-        assert (summary.done, [k for k, _ in summary.failed], summary.embed_calls) == (1, ["files/bad.pdf"], 1)
+        assert (summary.done, [k for k, _ in summary.failed]) == (1, ["files/bad.pdf"])
 
     def test_documents_with_no_windows_make_no_call(self, world, ledger, writer):
         world.add("files/a.pdf")
@@ -431,7 +413,7 @@ class TestGroups:
             read_output=world.read,
         )
 
-        assert (summary.done, summary.embed_calls, embedder.calls) == (1, 0, [])
+        assert (summary.done, embedder.calls) == (1, [])
 
     def test_an_embedder_that_returns_the_wrong_number_of_results_stops_the_run(self, world, ledger, writer):
         world.add("files/a.pdf")

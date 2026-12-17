@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
@@ -17,7 +16,6 @@ from dia.pipeline_ledger import Stage
 if TYPE_CHECKING:
     from gds_idea_cdk_constructs import DeploymentEnvironment
 
-    from dia.chunking.embedder import Embedder
     from dia.config import ChunkingConfig
     from dia.naming import Names
     from dia.pipeline.chunk_stage import ChunkRunSummary
@@ -736,9 +734,7 @@ def chunk(
     ] = False,
     remote: Annotated[
         bool,
-        typer.Option(
-            "--remote", help="Run as a task in the cloud: Bedrock batch jobs, the real ledger and the chunks bucket."
-        ),
+        typer.Option("--remote", help="Run as a task in the cloud, writing to the real ledger and the chunks bucket."),
     ] = False,
     skip_confirmation_prompt: Annotated[
         bool, typer.Option("--yes", "-y", help="With --remote, skip the confirmation prompt.")
@@ -751,9 +747,8 @@ def chunk(
 
     A local run reads the text stage's output, embeds the sentence windows with on-demand Bedrock calls
     (about 12 seconds a document), and writes only to ./output/chunks/, with a copy of the ledger. With
-    --remote it starts a task that embeds with Bedrock batch jobs (padded to 100 records), and uses the real
-    ledger and the chunks bucket, after a confirmation (always in production, and in dev unless there is a
-    --limit).
+    --remote it starts a task that does the same with the real ledger and the chunks bucket, after a
+    confirmation (always in production, and in dev unless there is a --limit).
     """
     from dia.preflight import running_in_ecs_task
 
@@ -802,173 +797,107 @@ def _start_chunk_task(limit: int | None, retry_failed: bool, *, skip_confirmatio
     _run_remote(command, wait=wait)
 
 
-# How many documents' windows go to one Bedrock batch job. A first guess: 20 real documents gave about 370
-# windows each, so 100 documents is about 37,000 records, one job under its 50,000-record limit. It also bounds
-# how much a stopped task loses. Not tuned: every job takes at least about 10 minutes however small.
-DOCUMENTS_PER_BATCH_JOB = 100
-# On-demand embedding is slow, so a local run saves its progress every few documents.
-DOCUMENTS_PER_LOCAL_GROUP = 5
+def _chunk_outputs(
+    name_of: Names, in_task: bool, input_from: TextInput, ignore_ledger: bool
+) -> tuple[OutputWriter, str, str, str]:
+    """Where a chunk run puts its results: the writer, the prefix recorded as each output's location, and the
+    descriptions of where it reads text and keeps its ledger, for the header.
 
-
-@dataclass(frozen=True)
-class _ChunkSetup:
-    """What differs between a local chunk run and a task: where it embeds, writes and reads."""
-
-    embed: Embedder
-    writer: OutputWriter
-    output_root: str
-    documents_per_embed: int
-    text_where: str
-    ledger_where: str
-    embedding_where: str
-
-
-def _task_chunk_setup(name_of: Names, embeddings_model: str, s3: Any) -> _ChunkSetup:
-    """A task: Bedrock batch jobs, the chunks bucket and the real ledger."""
+    In a task that is the chunks bucket and the real ledger table. On a laptop it is `./output/` and a copy of
+    the ledger, so a local run never changes anything real.
+    """
     import boto3
 
-    from dia.chunking.embedder import BatchEmbedder
     from dia.naming import REGION, Bucket
-    from dia.runtime_config import RuntimeConfig
-    from dia.sources.gats_sidecars import SOURCE_NAME
-    from dia.writers import S3OutputWriter
+    from dia.writers import LocalOutputWriter, S3OutputWriter
 
-    with _exit_on_remote_error():
-        batch_role_arn: str = RuntimeConfig.load(name_of).batch_role_arn
-    chunks_bucket: str = name_of(Bucket.CHUNKS)
-    return _ChunkSetup(
-        embed=BatchEmbedder(
-            bedrock_client=boto3.client("bedrock", region_name=REGION),
-            s3_client=s3,
-            model_id=embeddings_model,
-            role_arn=batch_role_arn,
-            bucket=name_of(Bucket.BATCH),
-            key_prefix=f"chunking/{SOURCE_NAME}",
-        ),
-        writer=S3OutputWriter(chunks_bucket, s3),
-        output_root=f"s3://{chunks_bucket}",
-        documents_per_embed=DOCUMENTS_PER_BATCH_JOB,
-        text_where=f"s3://{name_of(Bucket.TEXT_EXTRACTED)}/",
-        ledger_where=f"{name_of('pipeline-ledger')} (the real table)",
-        embedding_where=f"Bedrock batch jobs, {DOCUMENTS_PER_BATCH_JOB} documents to a job",
-    )
-
-
-def _local_chunk_setup(
-    name_of: Names, embeddings_model: str, input_from: TextInput, ignore_ledger: bool
-) -> _ChunkSetup:
-    """A laptop: on-demand Titan calls, and ./output/."""
-    import boto3
-
-    from dia.chunking.embedder import TitanEmbedder, bedrock_client_config
-    from dia.naming import REGION, Bucket
-    from dia.writers import LocalOutputWriter
-
+    if in_task:
+        bucket: str = name_of(Bucket.CHUNKS)
+        return (
+            S3OutputWriter(bucket, boto3.client("s3", region_name=REGION)),
+            f"s3://{bucket}",
+            f"s3://{name_of(Bucket.TEXT_EXTRACTED)}/",
+            f"{name_of('pipeline-ledger')} (the real table)",
+        )
     output_root = "output/chunks"
     text_where = f"s3://{name_of(Bucket.TEXT_EXTRACTED)}/" if input_from is TextInput.S3 else f"{LOCAL_TEXT_OUTPUT}/"
-    return _ChunkSetup(
-        embed=TitanEmbedder(
-            boto3.client("bedrock-runtime", region_name=REGION, config=bedrock_client_config()),
-            model_id=embeddings_model,
-        ),
-        writer=LocalOutputWriter(output_root),
-        output_root=output_root,
-        documents_per_embed=DOCUMENTS_PER_LOCAL_GROUP,
-        text_where=text_where,
-        ledger_where="a copy in ./output/ledger/" + (" (empty)" if ignore_ledger else ""),
-        embedding_where="on-demand calls",
+    return (
+        LocalOutputWriter(output_root),
+        output_root,
+        text_where,
+        "a copy in ./output/ledger/" + (" (empty)" if ignore_ledger else ""),
     )
-
-
-def _open_chunk_ledgers(
-    name_of: Names, input_from: TextInput, ignore_ledger: bool, in_task: bool
-) -> tuple[list[LedgerRecord], PipelineLedger]:
-    """The text stage's records to chunk from, and this stage's ledger.
-
-    Raises:
-        botocore.exceptions.ClientError: If a real table cannot be read.
-    """
-    from dia.pipeline_ledger import LOCAL_LEDGER_DIRECTORY, DynamoLedger, LocalLedger, open_ledger
-    from dia.sources.gats_sidecars import SOURCE_NAME
-
-    text_records: list[LedgerRecord]
-    if input_from is TextInput.S3:
-        text_records = DynamoLedger.from_names(name_of).records(SOURCE_NAME, Stage.TEXT)
-    else:
-        text_records = LocalLedger(LOCAL_LEDGER_DIRECTORY).records(SOURCE_NAME, Stage.TEXT)
-    ledger: PipelineLedger = open_ledger(
-        SOURCE_NAME, Stage.CHUNK, names=name_of, remote=in_task, ignore_ledger=ignore_ledger
-    )
-    return text_records, ledger
 
 
 def _run_chunk_here(
     limit: int | None, input_from: TextInput, ignore_ledger: bool, retry_failed: bool, in_task: bool
 ) -> None:
-    """Run the chunk stage in this process. In a task: batch jobs, the real ledger and the chunks bucket.
-    Otherwise: on-demand embedding, a copy of the ledger and ./output/."""
+    """Run the chunk stage in this process. In a task it uses the real ledger and the chunks bucket, otherwise
+    a copy of the ledger and ./output/. Either way it embeds with on-demand Titan calls."""
     import boto3
     from botocore.exceptions import BotoCoreError, ClientError
 
     from dia import __version__
-    from dia.chunking.embedder import BatchEmbedder
+    from dia.chunking.embedder import TitanEmbedder, bedrock_client_config
     from dia.cli_helpers import detect_environment
     from dia.config import ExtractionConfig
-    from dia.embeddings import BatchEmbeddingJobError
     from dia.naming import REGION, Names
     from dia.pipeline.chunk_stage import ChunkRunOptions, run_chunk_stage
     from dia.pipeline.text_reader import read_text_output
+    from dia.pipeline_ledger import LOCAL_LEDGER_DIRECTORY, DynamoLedger, LocalLedger, open_ledger
     from dia.sources.definitions import SOURCES
     from dia.sources.gats_sidecars import SOURCE_NAME
 
     name_of: Names = Names(detect_environment())
     chunking: ChunkingConfig = SOURCES[SOURCE_NAME].document_type.chunking
     embeddings_model: str = ExtractionConfig().embeddings_model
+    writer, output_root, text_where, ledger_where = _chunk_outputs(name_of, in_task, input_from, ignore_ledger)
+
+    splitting = "on" if chunking.use_semantic_splitting else "off"
+    typer.echo(f"Text:      {text_where}{SOURCE_NAME}/")
+    typer.echo(f"Ledger:    {ledger_where}")
+    typer.echo(f"Output:    {output_root}/{SOURCE_NAME}/")
+    typer.echo(f"Embedding: {embeddings_model} (on-demand calls), semantic splitting {splitting}")
 
     try:
         s3 = boto3.client("s3", region_name=REGION)
-        setup: _ChunkSetup = (
-            _task_chunk_setup(name_of, embeddings_model, s3)
-            if in_task
-            else _local_chunk_setup(name_of, embeddings_model, input_from, ignore_ledger)
+        embed = TitanEmbedder(
+            boto3.client("bedrock-runtime", region_name=REGION, config=bedrock_client_config()),
+            model_id=embeddings_model,
         )
-        text_records, ledger = _open_chunk_ledgers(name_of, input_from, ignore_ledger, in_task)
+        text_records: list[LedgerRecord]
+        if input_from is TextInput.S3:
+            text_records = DynamoLedger.from_names(name_of).records(SOURCE_NAME, Stage.TEXT)
+        else:
+            text_records = LocalLedger(LOCAL_LEDGER_DIRECTORY).records(SOURCE_NAME, Stage.TEXT)
+        ledger: PipelineLedger = open_ledger(
+            SOURCE_NAME, Stage.CHUNK, names=name_of, remote=in_task, ignore_ledger=ignore_ledger
+        )
     except (ClientError, BotoCoreError) as e:
         typer.echo(f"Error: could not start the run: {e}")
         raise typer.Exit(code=1) from None
-
-    splitting = "on" if chunking.use_semantic_splitting else "off"
-    typer.echo(f"Text:      {setup.text_where}{SOURCE_NAME}/")
-    typer.echo(f"Ledger:    {setup.ledger_where}")
-    typer.echo(f"Output:    {setup.output_root}/{SOURCE_NAME}/")
-    typer.echo(f"Embedding: {embeddings_model} ({setup.embedding_where}), semantic splitting {splitting}")
 
     try:
         summary: ChunkRunSummary = run_chunk_stage(
             source=SOURCE_NAME,
             text_records=text_records,
             ledger=ledger,
-            writer=setup.writer,
-            output_root=setup.output_root,
-            embed=setup.embed,
+            writer=writer,
+            output_root=output_root,
+            embed=embed,
             config=chunking,
             embeddings_model=embeddings_model,
             code_version=__version__,
             read_output=lambda location: read_text_output(location, s3),
-            options=ChunkRunOptions(
-                limit=limit, retry_failed=retry_failed, documents_per_embed=setup.documents_per_embed
-            ),
+            options=ChunkRunOptions(limit=limit, retry_failed=retry_failed),
         )
-    except (ClientError, BotoCoreError, OSError, BatchEmbeddingJobError) as e:
+    except (ClientError, BotoCoreError, OSError) as e:
         typer.echo(f"Error: {e}")
         typer.echo("The run stopped. Documents recorded before the error stay recorded.")
         raise typer.Exit(code=1) from None
 
     typer.echo("")
     _print_chunk_summary(summary)
-    if isinstance(setup.embed, BatchEmbedder):
-        typer.echo(_format_summary_line("batch jobs", setup.embed.jobs))
-        typer.echo(_format_summary_line("padding records (thrown away)", setup.embed.padding))
 
 
 def _print_chunk_summary(summary: ChunkRunSummary) -> None:
@@ -987,7 +916,6 @@ def _print_chunk_summary(summary: ChunkRunSummary) -> None:
         ("failed", len(summary.failed)),
         ("text output missing (left for later)", len(summary.text_missing)),
         ("sentence windows embedded", summary.windows),
-        ("embed calls", summary.embed_calls),
         ("chunks written", summary.chunks),
     ):
         typer.echo(_format_summary_line(label, value))

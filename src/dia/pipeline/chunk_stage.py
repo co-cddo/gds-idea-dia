@@ -4,11 +4,9 @@ For one source, a run:
 
 1. Takes the text stage's done records, newest document first, one version per document, and
    leaves out the documents this stage already has at that version (`pending`).
-2. Reads the text outputs of the pending documents, until `limit` are attempted, in groups of
-   `documents_per_embed`. For each group it splits every document into sentence windows and embeds
-   the windows of the whole group in one call (one Bedrock batch job, when `embed` is a
-   `BatchEmbedder`). Then, for each document, it cuts the chunks, writes the output, and only then
-   records the document as done.
+2. For each pending document, until `limit` are attempted: reads its text output, splits it into
+   sentence windows, embeds them, cuts the chunks, writes the output, and only then records the
+   document as done.
 
 A document is recorded as failed only for its own problem: one of its windows cannot be embedded
 (`EmbeddingFailure`), or it gives no chunks. Any other error, such as an expired login or a failed
@@ -54,7 +52,6 @@ class ChunkRunSummary:
         done: Documents chunked, written and recorded.
         failed: Documents recorded as failed, with the reason.
         windows: Sentence windows embedded.
-        embed_calls: Times `embed` was called: one per group of documents.
         chunks: Chunks written.
     """
 
@@ -66,7 +63,6 @@ class ChunkRunSummary:
     done: int = 0
     failed: list[tuple[str, str]] = field(default_factory=list)
     windows: int = 0
-    embed_calls: int = 0
     chunks: int = 0
 
 
@@ -89,19 +85,14 @@ class ChunkRunOptions:
     Attributes:
         limit: Attempt at most this many documents, newest first. None for all.
         retry_failed: Do documents that failed at their current version again.
-        documents_per_embed: How many documents' windows go to `embed` in one call. A batch job
-            holds a group, so a group is the unit that is lost if the run stops while it waits.
     """
 
     limit: int | None = None
     retry_failed: bool = False
-    documents_per_embed: int = 10
 
     def __post_init__(self) -> None:
         if self.limit is not None and self.limit < 1:
             raise ValueError("limit must be at least 1")
-        if self.documents_per_embed < 1:
-            raise ValueError("documents_per_embed must be at least 1")
 
 
 @dataclass(frozen=True)
@@ -119,9 +110,8 @@ def _read_pending(
     options: ChunkRunOptions,
     summary: ChunkRunSummary,
     config: ChunkingConfig,
-) -> Iterable[list[_Prepared]]:
-    """Read and split the pending documents, yielding them in groups. Counts what it skips."""
-    group: list[_Prepared] = []
+) -> Iterable[_Prepared]:
+    """Read and split the pending documents one at a time, as far as the limit. Counts what it skips."""
     for key in todo:
         if options.limit is not None and summary.attempted >= options.limit:
             break
@@ -138,30 +128,17 @@ def _read_pending(
             continue
         summary.attempted += 1
         split: WindowedText = build_windows(text_output.text, config)
-        group.append(_Prepared(text_output, split))
-        if len(group) >= options.documents_per_embed:
-            yield group
-            group = []
-    if group:
-        yield group
+        yield _Prepared(text_output, split)
 
 
-def _embed_group(group: list[_Prepared], embed: Embedder, summary: ChunkRunSummary) -> list[list[Embedding]]:
-    """Embed the windows of every document in the group with one call, and give each its own share."""
-    texts: list[str] = [window for prepared in group for window in prepared.split.windows]
+def _embed_document(prepared: _Prepared, embed: Embedder, summary: ChunkRunSummary) -> list[Embedding]:
+    """Embed the document's windows, one embedding per window. No windows means no call."""
+    texts: list[str] = prepared.split.windows
     embeddings: list[Embedding] = embed(texts) if texts else []
     if len(embeddings) != len(texts):
         raise RuntimeError(f"embed gave {len(embeddings)} results for {len(texts)} texts")
-    if texts:
-        summary.embed_calls += 1
-        summary.windows += len(texts)
-    shares: list[list[Embedding]] = []
-    start: int = 0
-    for prepared in group:
-        end = start + len(prepared.split.windows)
-        shares.append(embeddings[start:end])
-        start = end
-    return shares
+    summary.windows += len(texts)
+    return embeddings
 
 
 @dataclass(frozen=True)
@@ -269,7 +246,7 @@ def run_chunk_stage(
         embeddings_model: The model `embed` uses, recorded in the output's fingerprint.
         code_version: The version of this code, recorded with each output and record.
         read_output: Reads a text output from its `output_location`.
-        options: The limit, retry and grouping.
+        options: The limit and retry.
 
     Returns:
         What the run did.
@@ -291,7 +268,6 @@ def run_chunk_stage(
     summary.already_done = len(versions) - len(todo)
     out = _Output(source, ledger, writer, output_root, config, config.fingerprint(embeddings_model), code_version)
 
-    for group in _read_pending(todo, with_output, read_output, options, summary, config):
-        for prepared, embeddings in zip(group, _embed_group(group, embed, summary), strict=True):
-            _finish_document(out, prepared, embeddings, summary)
+    for prepared in _read_pending(todo, with_output, read_output, options, summary, config):
+        _finish_document(out, prepared, _embed_document(prepared, embed, summary), summary)
     return summary
