@@ -337,7 +337,8 @@ def test_estimate_needs_no_limit_calls_nothing_and_writes_nothing(local_text, ch
     assert "Estimate only" in out
     assert re.search(r"documents:\s+2", out)
     assert re.search(r"sentence windows to embed:\s+24", out)
-    assert re.search(r"cost \(about\):\s+\$0\.00", out)
+    assert re.search(r"cost \(about\):\s+\$0\.000\d", out)
+    assert re.search(r"time \(about\):\s+1 seconds", out)
     assert "Rough figures" in out
 
 
@@ -365,3 +366,20 @@ def test_a_failed_document_is_listed_and_the_exit_code_is_zero(local_text, chunk
     assert result.exit_code == 0
     out = _plain(result.output)
     assert "Failed" in out and "a window is over the limit" in out
+
+
+@pytest.mark.parametrize(
+    ("seconds", "expected"),
+    [(5, "5 seconds"), (600, "10 minutes"), (7200, "2.0 hours"), (140_000, "38.9 hours")],
+)
+def test_estimated_time_reads_in_the_right_unit(seconds, expected):
+    from dia.cli import _format_duration
+
+    assert _format_duration(seconds) == expected
+
+
+@pytest.mark.parametrize(("dollars", "expected"), [(0.0013, "$0.0013"), (25.4, "$25.40")])
+def test_estimated_cost_keeps_decimals_for_small_amounts(dollars, expected):
+    from dia.cli import _format_cost
+
+    assert _format_cost(dollars) == expected

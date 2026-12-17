@@ -952,6 +952,20 @@ def _run_chunk_here(
     _print_chunk_summary(summary)
 
 
+def _format_cost(dollars: float) -> str:
+    """Dollars, with enough decimals that a small run does not show as $0.00."""
+    return f"${dollars:,.2f}" if dollars >= 1 else f"${dollars:,.4f}"
+
+
+def _format_duration(seconds: float) -> str:
+    """Seconds, minutes or hours, whichever reads best."""
+    if seconds < 90:
+        return f"{seconds:,.0f} seconds"
+    if seconds < 5400:
+        return f"{seconds / 60:,.0f} minutes"
+    return f"{seconds / 3600:,.1f} hours"
+
+
 def _print_chunk_estimate(estimate: ChunkEstimate) -> None:
     """Print what a run would embed, and what it would roughly cost and take."""
     summary = estimate.summary
@@ -962,8 +976,8 @@ def _print_chunk_estimate(estimate: ChunkEstimate) -> None:
         ("sentence windows to embed", f"{estimate.windows:,}"),
         ("characters sent", f"{estimate.characters:,}"),
         ("tokens (about)", f"{estimate.tokens:,}"),
-        ("cost (about)", f"${estimate.cost_usd:,.2f}"),
-        ("time (about)", f"{estimate.seconds / 3600:,.1f} hours"),
+        ("cost (about)", _format_cost(estimate.cost_usd)),
+        ("time (about)", _format_duration(estimate.seconds)),
     ):
         typer.echo(_format_summary_line(label, value))
     typer.echo("\nLeft out")
