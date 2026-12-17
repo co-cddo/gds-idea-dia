@@ -12,7 +12,7 @@ facts that are not obvious from the code.
 ## 1. Where things stand
 
 State on 16 December 2026. The text stage (step 10) is on `dev`, with the extractor fix and the deletions of the
-first-build text pipeline. The chunk stage's first slice is a draft PR (below). Check `gh pr list` and
+first-build text pipeline. The chunk stage's slices 1, 2 and 4 are draft PRs, stacked on each other (below). Check `gh pr list` and
 `git log origin/dev` before relying on any of this.
 
 **Built, and run for real in dev**
@@ -279,8 +279,8 @@ first-build text pipeline. The chunk stage's first slice is a draft PR (below). 
     two columns beside each other (read in the PDF's own order); scanned PDFs (they have no text and
     fail as "no text extracted").
 
-- **The chunk stage, slices 1 and 2 (`dia pipeline chunk`, step 12; draft PRs).** Planned in
-  `docs/plans/chunk-stage.md` (four slices; the first two are built). Built and tested with fakes, **not yet run
+- **The chunk stage, slices 1, 2 and 4 (`dia pipeline chunk`, step 12; draft PRs).** Planned in
+  `docs/plans/chunk-stage.md` (slice 3, batch, is deferred to #102). Built and tested with fakes, **not yet run
   against real Bedrock**: the first real run (`dia pipeline text --limit 2`, then `dia pipeline chunk --limit 2
   --input local`) is still to do and its numbers belong here. What exists:
   - `dia.chunking.semantic`: `build_windows(text, config)` and `replay(split, vectors, config)`, which cut
@@ -302,9 +302,23 @@ first-build text pipeline. The chunk stage's first slice is a draft PR (below). 
     counts attempts. The ledger is saved after each document. **A text record with no `output_location` is
     skipped and not recorded: the legacy import made all of dev's 5,888, so only documents the new text stage
     has done can be chunked.**
-  - Known limits: a local run embeds every window with one Bedrock call (about 12 s a document); a window over
-    the token limit fails its document (slice 4 cuts it down); the stored settings fingerprint is not compared
-    with anything yet; no `--departments` (slice 4).
+  - Known limits: a local run embeds every window with one Bedrock call (about 12 s a document); the stored
+    settings fingerprint is not compared with anything yet.
+  - **Slice 4, cost and scale (built and tested with fakes; not run against real data).**
+    - `--estimate` (local only; no `--limit` needed): `estimate_chunk_run` in `dia.pipeline.chunk_stage` reads the
+      pending text outputs, builds the windows, and counts documents, windows and characters, with no model call
+      and no writes. `ChunkEstimate` turns that into rough tokens (4 characters a token), cost (Titan v2 on
+      demand, $0.00002 per 1,000 tokens, from #48) and time (30 windows a second, from #52). **All three are
+      rough constants in `dia.chunking.embedder`, not measurements from this code; check them against the first
+      real run.**
+    - A window over `MAX_EMBED_CHARS` (20,000 characters) is cut for the model only, in
+      `TitanEmbedder`; Titan v2 takes 8,192 tokens or 50,000 characters. The chunk text is not cut, and the cap is
+      a guess below the token limit for dense text. A window that is still rejected fails its document as before.
+    - `--departments "A,B"`: matched on each text output's `department_name`, with the text stage's
+      `name_key` (now public in `dia.sources.gats_sidecars`). It has to read every pending text output to
+      see the department, so with a rare department and a large backlog it reads a lot and does little; other
+      departments' documents do not count towards `--limit` (summary line "other departments").
+    - Also: the summary label "text output missing" is shortened so it no longer runs into its column.
   - **Slice 2, remote, on demand (built and tested with fakes; never run against real Bedrock or as a task).**
     Bedrock batch embeddings were built and then dropped for now (#102): the code is on the branch
     `ap/archive/chunk-stage-batch`, and nothing in `dev` uses it.
@@ -340,7 +354,7 @@ slice is in review. In order:
 
 ### 2.1 Open PRs
 
-Land the chunk stage's first slice, then close #53. If the AI reviewer should look again at a PR after a
+Land the chunk stage's PRs in order (#100, then #101, then slice 4), then close #53. If the AI reviewer should look again at a PR after a
 push, remove and re-add the `ai-review` label.
 
 ### 2.2 Choose the trial's documents
@@ -389,8 +403,8 @@ PDF and Word); it also needs prod deploy access (section 4).
 6. **Step 12, the chunk stage,** in slices (`docs/plans/chunk-stage.md`): (1) a local run, built, with its real run
    still to do; (2) built, not yet run: remote runs, embedding on demand (the `chunks` bucket, permission to call
    the model, `--remote`); (3) deferred: Bedrock batch embeddings (#102), only if the numbers from the real runs
-   say on-demand is too slow or too dear; (4) cost and scale (`--estimate`, long windows cut down,
-   `--departments`). The real runs are still to do (section 1).
+   say on-demand is too slow or too dear; (4) built: `--estimate`, long windows cut for the
+   model, `--departments`. The real runs are still to do (section 1).
 7. **Steps 13 and 14, propositions and topics:** Bedrock batch inference through the toolkit's batch
    extractors, driven directly (spec 3.1), padded to 100 records.
 8. **Step 15, validate:** pure Python; port the old repo's `topic_reconciliation.py` and
@@ -595,7 +609,7 @@ changes, so any output made before #90 stays as it was.
 
 ## 3. Open PRs, branches and issues
 
-**Open PRs.** The chunk stage's first slice (step 12). #53 (the chunking draft) can be closed: see below.
+**Open PRs.** The chunk stage's slices (step 12): #100 (1), #101 (2), and slice 4 on top of #101. #53 (the chunking draft) can be closed: see below.
 Merged for step 10: #93 (removes the first-build text pipeline), #91 (reading a source), #94 (the text stage and `dia pipeline text`; it replaces #92 and #89, which
 were merged into the stack branches by mistake and reverted) and #90 (extractors: each table once, in reading
 order).

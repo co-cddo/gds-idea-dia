@@ -408,7 +408,8 @@ detail when its turn comes, using the real output of the stage before it.
   - [ ] 12b. Remote runs, on demand: the `chunks` bucket, permission to call the embedding model,
     `--remote`. Built; the real run is to do.
   - [ ] 12c. Deferred: Bedrock batch embeddings (#102).
-  - [ ] 12d. Cost and scale: `--estimate`, long windows cut down, `--departments`.
+  - [ ] 12d. Cost and scale: `--estimate` (local; counts and rough cost, no model call), long windows cut
+    down for the model, `--departments`. Built; the real runs are to do.
 - [ ] 13. **Propositions** and 14. **topics**: Bedrock batch inference, padded to 100
   records, with job state in the ledger and the cost estimate option. Needs Bedrock
   access on the task role.
