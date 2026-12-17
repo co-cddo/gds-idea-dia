@@ -127,7 +127,7 @@ def test_a_document_is_chunked_written_and_recorded(world, ledger, writer):
 
     assert (summary.done, summary.failed, summary.windows) == (1, [], 12)
     payload = writer.written[f"{SOURCE}/files/a.pdf.json"]
-    assert (payload["key"], payload["version"], payload["settings"]) == (
+    assert (payload["key"], payload["version"], payload["fingerprint"]) == (
         "files/a.pdf",
         NEW,
         CONFIG.fingerprint(MODEL),
@@ -234,7 +234,7 @@ def test_a_document_that_cannot_be_embedded_is_recorded_failed_and_the_run_goes_
     summary = _run(world, ledger, writer, Embedder(fail_on="BAD"))
 
     assert summary.done == 1
-    assert summary.failed == [("files/bad.pdf", "EmbeddingFailure: a window is over the limit")]
+    assert summary.failed == [("files/bad.pdf", "a window is over the limit")]
     record = _chunk_records(ledger)[("files/bad.pdf", NEW)]
     assert (record.status, record.reason) == (Status.FAILED, "a window is over the limit")
     assert f"{SOURCE}/files/bad.pdf.json" not in writer.written

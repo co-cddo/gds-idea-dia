@@ -11,9 +11,9 @@ facts that are not obvious from the code.
 
 ## 1. Where things stand
 
-State on 16 December 2026, with `dev` at #93 (the deletions of the first-build text pipeline, on top of the
-extractor fix #90 and the text stage, step 10). The chunk stage's first slice is in review (below). Check
-`gh pr list` and `git log origin/dev` before relying on it.
+State on 16 December 2026. The text stage (step 10) is on `dev`, with the extractor fix and the deletions of the
+first-build text pipeline. The chunk stage's first slice is a draft PR (below). Check `gh pr list` and
+`git log origin/dev` before relying on any of this.
 
 **Built, and run for real in dev**
 
@@ -279,7 +279,7 @@ extractor fix #90 and the text stage, step 10). The chunk stage's first slice is
     two columns beside each other (read in the PDF's own order); scanned PDFs (they have no text and
     fail as "no text extracted").
 
-- **The chunk stage, slices 1 and 2 (`dia pipeline chunk`, step 12; in review).** Planned in
+- **The chunk stage, slices 1 and 2 (`dia pipeline chunk`, step 12; draft PRs).** Planned in
   `docs/plans/chunk-stage.md` (four slices; the first two are built). Built and tested with fakes, **not yet run
   against real Bedrock**: the first real run (`dia pipeline text --limit 2`, then `dia pipeline chunk --limit 2
   --input local`) is still to do and its numbers belong here. What exists:
@@ -296,7 +296,7 @@ extractor fix #90 and the text stage, step 10). The chunk stage's first slice is
   - `dia.chunking.embedder.TitanEmbedder`: on-demand Titan calls, 8 at a time. A `ValidationException`
     (for example a window over 8,192 tokens) fails that document; any other error stops the run.
   - `dia.pipeline.chunk_stage.run_chunk_stage` and `ChunkOutput`: the output is one JSON per document at
-    `{source}/{key}.json` (locally `./output/chunks/`) with `key`, `version`, `source_name`, `settings`
+    `{source}/{key}.json` (locally `./output/chunks/`) with `key`, `version`, `source_name`, `fingerprint`
     (`ChunkingConfig.fingerprint`), `code_version`, `chunked_at` and `chunks` (`TextNode.to_dict()`). The
     pending documents are the text stage's done records minus this stage's; the newest go first and `--limit`
     counts attempts. The ledger is saved after each document. **A text record with no `output_location` is

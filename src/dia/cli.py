@@ -16,16 +16,16 @@ from dia.pipeline_ledger import Stage
 if TYPE_CHECKING:
     from gds_idea_cdk_constructs import DeploymentEnvironment
 
+    from dia.config import ChunkingConfig
     from dia.naming import Names
     from dia.pipeline.chunk_stage import ChunkRunSummary
     from dia.pipeline.text_stage import TextRunSummary
-    from dia.pipeline_ledger import LedgerRecord
+    from dia.pipeline_ledger import LedgerRecord, PipelineLedger
     from dia.sources.models import ResolvedLocation
     from dia.sources.sidecar_plan import SidecarPlan
     from dia.writers import OutputWriter
 
 LOCAL_TEXT_OUTPUT = "output/text-extracted"
-LOCAL_CHUNK_OUTPUT = "output/chunks"
 
 
 class TextInput(StrEnum):
@@ -831,8 +831,8 @@ def _run_chunk_here(
     from dia.writers import LocalOutputWriter, S3OutputWriter
 
     name_of = Names(detect_environment())
-    chunking = SOURCES[SOURCE_NAME].document_type.chunking
-    embeddings_model = ExtractionConfig().embeddings_model
+    chunking: ChunkingConfig = SOURCES[SOURCE_NAME].document_type.chunking
+    embeddings_model: str = ExtractionConfig().embeddings_model
     splitting = "on" if chunking.use_semantic_splitting else "off"
 
     batch_role_arn = None
@@ -845,7 +845,7 @@ def _run_chunk_here(
         ledger_where = f"{name_of('pipeline-ledger')} (the real table)"
         embedding_where = f"Bedrock batch jobs, {DOCUMENTS_PER_BATCH_JOB} documents to a job"
     else:
-        output_root = LOCAL_CHUNK_OUTPUT
+        output_root = "output/chunks"
         text_where = (
             f"s3://{name_of(Bucket.TEXT_EXTRACTED)}/" if input_from is TextInput.S3 else f"{LOCAL_TEXT_OUTPUT}/"
         )
@@ -879,17 +879,20 @@ def _run_chunk_here(
             )
             writer = LocalOutputWriter(output_root)
             group_size = DOCUMENTS_PER_LOCAL_GROUP
+        text_records: list[LedgerRecord]
         if input_from is TextInput.S3:
             text_records = DynamoLedger.from_names(name_of).records(SOURCE_NAME, Stage.TEXT)
         else:
             text_records = LocalLedger(LOCAL_LEDGER_DIRECTORY).records(SOURCE_NAME, Stage.TEXT)
-        ledger = open_ledger(SOURCE_NAME, Stage.CHUNK, names=name_of, remote=in_task, ignore_ledger=ignore_ledger)
+        ledger: PipelineLedger = open_ledger(
+            SOURCE_NAME, Stage.CHUNK, names=name_of, remote=in_task, ignore_ledger=ignore_ledger
+        )
     except (ClientError, BotoCoreError) as e:
         typer.echo(f"Error: could not start the run: {e}")
         raise typer.Exit(code=1) from None
 
     try:
-        summary = run_chunk_stage(
+        summary: ChunkRunSummary = run_chunk_stage(
             source=SOURCE_NAME,
             text_records=text_records,
             ledger=ledger,

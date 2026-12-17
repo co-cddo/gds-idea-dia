@@ -9,7 +9,13 @@ import pytest
 from botocore.exceptions import ClientError
 from moto import mock_aws
 
-from dia.chunking.embedder import BatchEmbedder, EmbeddingFailure, TitanEmbedder
+from dia.chunking.embedder import (
+    CONCURRENCY,
+    BatchEmbedder,
+    EmbeddingFailure,
+    TitanEmbedder,
+    bedrock_client_config,
+)
 from dia.embeddings import BatchEmbeddingJobError
 
 
@@ -159,3 +165,10 @@ class TestBatchEmbedder:
 
         assert _batch_embedder(s3, bedrock)([]) == []
         assert bedrock.jobs == []
+
+
+def test_the_client_has_a_connection_for_every_call_in_flight():
+    config = bedrock_client_config()
+
+    assert config.max_pool_connections == CONCURRENCY
+    assert config.retries["mode"] == "adaptive"
