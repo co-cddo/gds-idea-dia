@@ -1060,6 +1060,7 @@ cdk = [
 pipeline = [
     { name = "aioboto3" },
     { name = "graphrag-lexical-graph" },
+    { name = "llama-index-core" },
     { name = "llama-index-vector-stores-opensearch" },
     { name = "numpy" },
     { name = "pdfplumber" },
@@ -1093,6 +1094,7 @@ requires-dist = [
     { name = "graphrag-lexical-graph", marker = "extra == 'pipeline'", specifier = ">=3.19.1" },
     { name = "html-for-docx", marker = "extra == 'agent'", specifier = ">=1.2.0" },
     { name = "httpx", marker = "extra == 'agent'", specifier = ">=0.27" },
+    { name = "llama-index-core", marker = "extra == 'pipeline'", specifier = ">=0.14.24,<0.15" },
     { name = "llama-index-vector-stores-opensearch", marker = "extra == 'agent'", specifier = ">=0.6.2" },
     { name = "llama-index-vector-stores-opensearch", marker = "extra == 'pipeline'", specifier = ">=0.6.2" },
     { name = "markdown", marker = "extra == 'agent'", specifier = ">=3.10.3" },
