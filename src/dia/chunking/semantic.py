@@ -107,7 +107,7 @@ def build_windows(text: str, config: ChunkingConfig) -> WindowedText:
     pieces: list[str] = _sentence_splitter(config).split_text(text)
     if not config.use_semantic_splitting:
         return WindowedText(pieces=pieces, groups=[])
-    splitter = _semantic_splitter(config)
+    splitter: SemanticSplitterNodeParser = _semantic_splitter(config)
     groups: list[list[SentenceCombination]] = [
         splitter._build_sentence_groups(splitter.sentence_splitter(piece)) for piece in pieces
     ]
@@ -133,21 +133,23 @@ def replay(split: WindowedText, vectors: Sequence[Sequence[float]], config: Chun
     Raises:
         ValueError: There is not exactly one vector per window.
     """
-    expected = len(split.windows)
+    expected: int = len(split.windows)
     if len(vectors) != expected:
         raise ValueError(f"expected {expected} vectors, got {len(vectors)}")
 
     if not config.use_semantic_splitting:
         return [p for p in split.pieces if p.strip()]
 
-    splitter = _semantic_splitter(config)
+    splitter: SemanticSplitterNodeParser = _semantic_splitter(config)
     chunks: list[str] = []
     start = 0
     for piece in split.groups:
         # Work on copies: `split` must stay usable (for example to replay again with
         # other vectors), and the splitter's own steps want the vectors in the dicts.
-        sentences = [{**s, "combined_sentence_embedding": list(vectors[start + i])} for i, s in enumerate(piece)]
+        sentences: list[SentenceCombination] = [
+            {**s, "combined_sentence_embedding": list(vectors[start + i])} for i, s in enumerate(piece)
+        ]
         start += len(piece)
-        distances = splitter._calculate_distances_between_sentence_groups(sentences)
+        distances: list[float] = splitter._calculate_distances_between_sentence_groups(sentences)
         chunks.extend(splitter._build_node_chunks(sentences, distances))
     return [c for c in chunks if c.strip()]

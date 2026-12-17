@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from graphrag_toolkit.lexical_graph.indexing.extract.id_rewriter import IdRewriter
 from graphrag_toolkit.lexical_graph.indexing.id_generator import IdGenerator
 from graphrag_toolkit.lexical_graph.versioning import VERSIONING_METADATA_KEYS, add_versioning_info
-from llama_index.core.schema import Document, NodeRelationship, TextNode
+from llama_index.core.schema import Document, NodeRelationship, RelatedNodeInfo, TextNode
 
 from dia.pipeline.models import TextExtractionOutput
 
@@ -50,9 +50,9 @@ def build_chunks(output: TextExtractionOutput, chunk_texts: Sequence[str]) -> li
     add_versioning_info(metadata, id_fields=VERSION_INDEPENDENT_ID_FIELDS)
     hidden = [*BOOKKEEPING_METADATA_KEYS, *VERSIONING_METADATA_KEYS]
 
-    rewriter = IdRewriter(id_generator=IdGenerator())
+    rewriter: IdRewriter = IdRewriter(id_generator=IdGenerator())
     (document,) = rewriter([Document(doc_id=output.key, text=output.text, metadata=dict(metadata))])
-    source = document.as_related_node_info()
+    source: RelatedNodeInfo = document.as_related_node_info()
 
     nodes = [
         TextNode(

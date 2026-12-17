@@ -208,10 +208,10 @@ def submit_batch_embeddings(
     Raises:
         ValueError: Two requests have the same token.
     """
-    tokens = [request.token for request in requests]
+    tokens: list[str] = [request.token for request in requests]
     if len(set(tokens)) != len(tokens):
         raise ValueError("request tokens must be unique")
-    jobs = [
+    jobs: list[BatchJob] = [
         _submit_job(
             group,
             model_id=model_id,
@@ -235,7 +235,7 @@ def get_job_state(job: BatchJob, *, bedrock_client) -> JobState:
         BatchEmbeddingJobError: The job Failed, was Stopped, or Expired.
     """
     response = bedrock_client.get_model_invocation_job(jobIdentifier=job.job_arn)
-    status = response["status"]
+    status: str = response["status"]
     if status in _RUNNING_STATUSES:
         return JobState.RUNNING
     if status in _SUCCEEDED_STATUSES:
@@ -257,7 +257,7 @@ def collect_batch_embeddings(job: BatchJob, *, bucket: str, s3_client) -> list[B
             body = s3_client.get_object(Bucket=bucket, Key=obj["Key"])["Body"].read().decode("utf-8")
             for line in filter(str.strip, body.splitlines()):
                 row = json.loads(line)
-                token = job.record_id_to_token.get(row["recordId"])
+                token: str | None = job.record_id_to_token.get(row["recordId"])
                 if token is None:
                     if not row["recordId"].startswith(_PADDING_ID_PREFIX):
                         logger.warning("batch output has an unknown record ID %r", row["recordId"])
@@ -295,7 +295,7 @@ def embed_with_batch_jobs(
         ValueError: Two requests have the same token.
         BatchEmbeddingJobError: A job Failed, was Stopped, or Expired.
     """
-    jobs = submit_batch_embeddings(
+    jobs: list[BatchJob] = submit_batch_embeddings(
         requests,
         model_id=model_id,
         role_arn=role_arn,

@@ -16,7 +16,7 @@ from typing import Any
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
-from dia.embeddings import BatchEmbeddingRequest, BatchJob, embed_with_batch_jobs
+from dia.embeddings import BatchEmbeddingRequest, BatchEmbeddingResult, BatchJob, embed_with_batch_jobs
 
 logger = logging.getLogger(__name__)
 
@@ -128,8 +128,10 @@ class BatchEmbedder:
         """
         if not texts:
             return []
-        requests = [BatchEmbeddingRequest(str(index), text) for index, text in enumerate(texts)]
-        results = embed_with_batch_jobs(
+        requests: list[BatchEmbeddingRequest] = [
+            BatchEmbeddingRequest(str(index), text) for index, text in enumerate(texts)
+        ]
+        results: list[BatchEmbeddingResult] = embed_with_batch_jobs(
             requests,
             model_id=self._model_id,
             role_arn=self._role_arn,

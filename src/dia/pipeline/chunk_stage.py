@@ -27,7 +27,7 @@ from datetime import UTC, datetime
 
 from llama_index.core.schema import TextNode
 
-from dia.chunking.embedder import Embedder, EmbeddingFailure
+from dia.chunking.embedder import Embedder, Embedding, EmbeddingFailure
 from dia.chunking.nodes import build_chunks
 from dia.chunking.semantic import WindowedText, build_windows, replay
 from dia.config import ChunkingConfig
@@ -76,7 +76,7 @@ def _latest_text_records(records: Iterable[LedgerRecord]) -> dict[str, LedgerRec
     for record in records:
         if record.status is not Status.DONE:
             continue
-        current = latest.get(record.document_key)
+        current: LedgerRecord | None = latest.get(record.document_key)
         if current is None or record.version > current.version:
             latest[record.document_key] = record
     return latest
@@ -125,7 +125,7 @@ def _read_pending(
     for key in todo:
         if options.limit is not None and summary.attempted >= options.limit:
             break
-        text_record = with_output[key]
+        text_record: LedgerRecord = with_output[key]
         try:
             text_output: TextExtractionOutput = read_output(text_record.output_location)
         except TextOutputMissingError:
@@ -146,16 +146,17 @@ def _read_pending(
         yield group
 
 
-def _embed_group(group: list[_Prepared], embed: Embedder, summary: ChunkRunSummary) -> list[list]:
+def _embed_group(group: list[_Prepared], embed: Embedder, summary: ChunkRunSummary) -> list[list[Embedding]]:
     """Embed the windows of every document in the group with one call, and give each its own share."""
-    texts = [window for prepared in group for window in prepared.split.windows]
-    embeddings = embed(texts) if texts else []
+    texts: list[str] = [window for prepared in group for window in prepared.split.windows]
+    embeddings: list[Embedding] = embed(texts) if texts else []
     if len(embeddings) != len(texts):
         raise RuntimeError(f"embed gave {len(embeddings)} results for {len(texts)} texts")
     if texts:
         summary.embed_calls += 1
         summary.windows += len(texts)
-    shares, start = [], 0
+    shares: list[list[Embedding]] = []
+    start: int = 0
     for prepared in group:
         end = start + len(prepared.split.windows)
         shares.append(embeddings[start:end])
@@ -163,19 +164,81 @@ def _embed_group(group: list[_Prepared], embed: Embedder, summary: ChunkRunSumma
     return shares
 
 
-def _record_failed(ledger: PipelineLedger, source: str, prepared: _Prepared, reason: str, code_version: str) -> None:
-    ledger.record(
+@dataclass(frozen=True)
+class _Output:
+    """Where and how a run writes and records each document."""
+
+    source: str
+    ledger: PipelineLedger
+    writer: OutputWriter
+    output_root: str
+    config: ChunkingConfig
+    fingerprint: str
+    code_version: str
+
+
+def _record_failed(out: _Output, prepared: _Prepared, reason: str) -> None:
+    out.ledger.record(
         [
             LedgerRecord.failed(
-                source,
+                out.source,
                 Stage.CHUNK,
                 prepared.text_output.key,
                 prepared.text_output.version,
-                code_version=code_version,
+                code_version=out.code_version,
                 reason=reason,
             )
         ]
     )
+
+
+def _write_and_record(out: _Output, text_output: TextExtractionOutput, nodes: list[TextNode]) -> None:
+    """Write the document's output, then record it as done. A failed write records nothing."""
+    chunk_output = ChunkOutput(
+        key=text_output.key,
+        source_name=out.source,
+        version=text_output.version,
+        fingerprint=out.fingerprint,
+        code_version=out.code_version,
+        chunked_at=datetime.now(tz=UTC).isoformat(),
+        chunks=[node.to_dict() for node in nodes],
+    )
+    output_key = f"{out.source}/{text_output.key}.json"
+    out.writer.write(output_key, asdict(chunk_output))
+    out.ledger.record(
+        [
+            LedgerRecord.done(
+                out.source,
+                Stage.CHUNK,
+                text_output.key,
+                text_output.version,
+                code_version=out.code_version,
+                output_location=f"{out.output_root}/{output_key}",
+            )
+        ]
+    )
+
+
+def _finish_document(out: _Output, prepared: _Prepared, embeddings: list[Embedding], summary: ChunkRunSummary) -> None:
+    """Cut one document's chunks from its embeddings and write and record it, or record why it failed."""
+    key: str = prepared.text_output.key
+    failure: EmbeddingFailure | None = next((e for e in embeddings if isinstance(e, EmbeddingFailure)), None)
+    if failure is not None:
+        logger.warning("could not embed %s: %s", key, failure.reason)
+        summary.failed.append((key, failure.reason))
+        _record_failed(out, prepared, failure.reason)
+        return
+
+    nodes: list[TextNode] = build_chunks(prepared.text_output, replay(prepared.split, embeddings, out.config))
+    if not nodes:
+        logger.warning("no chunks for %s", key)
+        summary.failed.append((key, "no chunks"))
+        _record_failed(out, prepared, "no chunks")
+        return
+
+    _write_and_record(out, prepared.text_output, nodes)
+    summary.done += 1
+    summary.chunks += len(nodes)
 
 
 def run_chunk_stage(
@@ -218,57 +281,17 @@ def run_chunk_stage(
     summary = ChunkRunSummary()
     records_by_key: dict[str, LedgerRecord] = _latest_text_records(text_records)
     summary.text_done = len(records_by_key)
-    with_output = {key: r for key, r in records_by_key.items() if r.output_location}
+    with_output: dict[str, LedgerRecord] = {key: r for key, r in records_by_key.items() if r.output_location}
     summary.no_text_output = len(records_by_key) - len(with_output)
 
-    versions = {
+    versions: dict[str, str] = {
         key: r.version for key, r in sorted(with_output.items(), key=lambda item: item[1].version, reverse=True)
     }
-    todo = pending(versions, ledger.records(source, Stage.CHUNK), retry_failed=options.retry_failed)
+    todo: list[str] = pending(versions, ledger.records(source, Stage.CHUNK), retry_failed=options.retry_failed)
     summary.already_done = len(versions) - len(todo)
-    fingerprint: str = config.fingerprint(embeddings_model)
+    out = _Output(source, ledger, writer, output_root, config, config.fingerprint(embeddings_model), code_version)
 
     for group in _read_pending(todo, with_output, read_output, options, summary, config):
         for prepared, embeddings in zip(group, _embed_group(group, embed, summary), strict=True):
-            text_output = prepared.text_output
-            key = text_output.key
-            failure = next((e for e in embeddings if isinstance(e, EmbeddingFailure)), None)
-            if failure is not None:
-                logger.warning("could not embed %s: %s", key, failure.reason)
-                summary.failed.append((key, failure.reason))
-                _record_failed(ledger, source, prepared, failure.reason, code_version)
-                continue
-
-            nodes: list[TextNode] = build_chunks(text_output, replay(prepared.split, embeddings, config))
-            if not nodes:
-                logger.warning("no chunks for %s", key)
-                summary.failed.append((key, "no chunks"))
-                _record_failed(ledger, source, prepared, "no chunks", code_version)
-                continue
-
-            output = ChunkOutput(
-                key=key,
-                source_name=source,
-                version=text_output.version,
-                fingerprint=fingerprint,
-                code_version=code_version,
-                chunked_at=datetime.now(tz=UTC).isoformat(),
-                chunks=[node.to_dict() for node in nodes],
-            )
-            output_key = f"{source}/{key}.json"
-            writer.write(output_key, asdict(output))
-            ledger.record(
-                [
-                    LedgerRecord.done(
-                        source,
-                        Stage.CHUNK,
-                        key,
-                        text_output.version,
-                        code_version=code_version,
-                        output_location=f"{output_root}/{output_key}",
-                    )
-                ]
-            )
-            summary.done += 1
-            summary.chunks += len(nodes)
+            _finish_document(out, prepared, embeddings, summary)
     return summary
