@@ -9,13 +9,8 @@ from aws_cdk import aws_s3 as s3
 from constructs import Construct
 
 from config import AppConfig
-from dia.config import ExtractionConfig
 from dia.naming import Bucket, Names
-from stacks.shared.iam import foundation_model_arn, permissions_boundary
-
-# The models batch inference jobs may invoke: the chunk stage embeds with this one. The stages that
-# batch LLM calls add theirs, as inference profile and foundation model ARNs, when they are built.
-BATCH_MODEL_IDS: tuple[str, ...] = (ExtractionConfig().embeddings_model,)
+from stacks.shared.iam import permissions_boundary
 
 
 class StorageStack(cdk.Stack):
@@ -40,9 +35,9 @@ class StorageStack(cdk.Stack):
               document (partition key `source#stage`, sort key `document_key#version`)
         IAM:
             - batch-inference role: assumed by Bedrock Batch Inference jobs, scoped to the batch
-              bucket (S3 read/write) plus bedrock:InvokeModel on the models in `BATCH_MODEL_IDS`
-              (required by the Bedrock batch inference service role itself to execute model
-              invocations)
+              bucket (S3 read/write) plus bedrock:InvokeModel (required by the Bedrock batch
+              inference service role itself to execute model invocations; resource is "*" since
+              cross-region inference profiles fan out to per-region foundation-model ARNs)
     """
 
     def __init__(self, scope: Construct, construct_id: str, *, config: AppConfig, **kwargs) -> None:
@@ -126,9 +121,9 @@ class StorageStack(cdk.Stack):
         self.batch_bucket.grant_read_write(self.batch_inference_role)
         self.batch_inference_role.add_to_policy(
             iam.PolicyStatement(
-                sid="InvokeBatchModels",
+                sid="BatchInference",
                 actions=["bedrock:InvokeModel"],
-                resources=[foundation_model_arn(config.region, model_id) for model_id in BATCH_MODEL_IDS],
+                resources=["*"],
             )
         )
 

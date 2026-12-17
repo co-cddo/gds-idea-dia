@@ -252,54 +252,19 @@ def test_task_role_can_reach_every_bucket_preflight_checks(dev):
         assert logical_id in granted, f"task role has no access to {bucket}"
 
 
-def _bedrock_statements(built) -> dict[str, dict]:
-    return {
-        s["Sid"]: s for s in _statements(built.template) if any(a.startswith(("bedrock:", "iam:")) for a in _actions(s))
-    }
+def test_task_role_can_invoke_only_the_embedding_model(dev):
+    statement = _statement_with_sid(dev.template, "InvokeEmbeddingModel")
+
+    assert statement is not None
+    assert _actions(statement) == ["bedrock:InvokeModel"]
+    assert statement["Resource"] == "arn:aws:bedrock:eu-west-2::foundation-model/amazon.titan-embed-text-v2:0"
 
 
-@pytest.mark.parametrize("fixture,phase,account", [("dev", "dev", DEV.value), ("prod", "prod", PROD.value)])
-def test_task_role_can_create_batch_jobs_for_the_embedding_model_only(request, fixture, phase, account):
-    built = request.getfixturevalue(fixture)
+def test_task_role_cannot_start_batch_jobs(dev):
+    actions = {a for s in _statements(dev.template) for a in _actions(s)}
 
-    statement = _bedrock_statements(built)["CreateBatchJobs"]
-
-    assert _actions(statement) == ["bedrock:CreateModelInvocationJob"]
-    assert statement["Resource"] == [
-        f"arn:aws:bedrock:eu-west-2:{account}:model-invocation-job/*",
-        "arn:aws:bedrock:eu-west-2::foundation-model/amazon.titan-embed-text-v2:0",
-    ]
-
-
-def test_task_role_can_read_batch_jobs_but_not_stop_them(dev):
-    statements = _bedrock_statements(dev)
-
-    assert _actions(statements["ReadBatchJobs"]) == ["bedrock:GetModelInvocationJob"]
-    assert statements["ReadBatchJobs"]["Resource"] == f"arn:aws:bedrock:eu-west-2:{DEV.value}:model-invocation-job/*"
-    all_actions = {a for s in _statements(dev.template) for a in _actions(s)}
-    assert "bedrock:StopModelInvocationJob" not in all_actions
-    assert "bedrock:InvokeModel" not in all_actions
-
-
-def test_task_role_lists_batch_jobs_on_every_resource_because_the_action_has_none(dev):
-    statement = _bedrock_statements(dev)["ListBatchJobs"]
-
-    assert _actions(statement) == ["bedrock:ListModelInvocationJobs"]
-    assert statement["Resource"] == "*"
-
-
-def test_task_role_can_pass_only_the_batch_role_and_only_to_bedrock(dev):
-    statement = _bedrock_statements(dev)["PassBatchRoleToBedrock"]
-
-    assert _actions(statement) == ["iam:PassRole"]
-    assert statement["Condition"] == {"StringEquals": {"iam:PassedToService": "bedrock.amazonaws.com"}}
-    assert "BatchInferenceRole" in json.dumps(statement["Resource"])
-
-
-def test_runtime_config_parameter_holds_the_batch_role(dev):
-    (parameter,) = dev.template.find_resources("AWS::SSM::Parameter").values()
-
-    assert "BatchInferenceRole" in json.dumps(parameter["Properties"]["Value"])
+    assert not any("ModelInvocationJob" in a for a in actions)
+    assert "iam:PassRole" not in actions
 
 
 def test_task_role_can_use_neptune(dev):

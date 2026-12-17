@@ -300,7 +300,7 @@ def test_batch_inference_role_grants_access_to_batch_bucket(synth):
     assert resources[1] == {"Fn::Join": ["", [{"Fn::GetAtt": [batch_bucket_id, "Arn"]}, "/*"]]}
 
 
-def test_batch_inference_role_can_only_invoke_the_embedding_model(synth):
+def test_batch_inference_role_can_invoke_model(synth):
     template = synth(StorageStack)
 
     policies = template.find_resources("AWS::IAM::Policy")
@@ -308,11 +308,10 @@ def test_batch_inference_role_can_only_invoke_the_embedding_model(synth):
         p for p in policies.values() if p["Properties"]["PolicyName"].startswith("BatchInferenceRoleDefaultPolicy")
     ]
     statements = policy["Properties"]["PolicyDocument"]["Statement"]
-    (statement,) = [s for s in statements if s.get("Sid") == "InvokeBatchModels"]
+    (statement,) = [s for s in statements if s.get("Action") in ("bedrock:InvokeModel", ["bedrock:InvokeModel"])]
 
     assert statement["Effect"] == "Allow"
-    assert statement["Action"] == "bedrock:InvokeModel"
-    assert statement["Resource"] == "arn:aws:bedrock:eu-west-2::foundation-model/amazon.titan-embed-text-v2:0"
+    assert statement["Resource"] == "*"
 
 
 @pytest.mark.parametrize(

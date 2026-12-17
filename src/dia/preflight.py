@@ -136,15 +136,6 @@ def check_ledger_table(names: Names, dynamodb_client) -> CheckResult:
     return _ok("ledger table", f"{table} ({status})")
 
 
-def check_bedrock_batch(bedrock_client) -> CheckResult:
-    """Can Bedrock batch inference jobs be listed? Read only: it starts nothing."""
-    try:
-        bedrock_client.list_model_invocation_jobs(maxResults=1)
-    except (ClientError, BotoCoreError) as e:
-        return _fail("bedrock batch jobs", str(e))
-    return _ok("bedrock batch jobs", "can list jobs")
-
-
 def check_buckets(names: Names, s3_client) -> CheckResult:
     """Can every bucket the pipeline uses be reached?"""
     failures = []
@@ -302,7 +293,6 @@ def run_preflight() -> list[CheckResult]:
     results.append(config_result)
     results.append(check_ledger_table(names, boto3.client("dynamodb", **region)))
     results.append(check_buckets(names, boto3.client("s3", **region)))
-    results.append(check_bedrock_batch(boto3.client("bedrock", **region)))
     results.extend(_check_sources(environment, config, sts))
 
     if in_task:
@@ -326,13 +316,7 @@ def _check_sources(environment: DeploymentEnvironment, config: RuntimeConfig | N
 
 def _skipped_after_identity(in_task: bool) -> list[CheckResult]:
     reason = "needs a known environment"
-    names = [
-        "runtime config",
-        "ledger table",
-        "buckets",
-        "bedrock batch jobs",
-        *(f"source {s}" for s in graph_sources()),
-    ]
+    names = ["runtime config", "ledger table", "buckets", *(f"source {s}" for s in graph_sources())]
     if in_task:
         names.append("neptune")
     return [_skip(name, reason) for name in names]
