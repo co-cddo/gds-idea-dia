@@ -2,10 +2,22 @@
 
 import pytest
 
-from dia.extraction.propositions import PROPOSITIONS_METADATA_KEY, DocumentExtractionError
+from dia.chunking.embedder import GBP_PER_USD
+from dia.extraction.propositions import (
+    INPUT_PRICE_PER_1000_TOKENS_USD,
+    OUTPUT_PRICE_PER_1000_TOKENS_USD,
+    PROMPT_TEMPLATE,
+    PROPOSITIONS_METADATA_KEY,
+    DocumentExtractionError,
+)
 from dia.pipeline.models import ChunkOutput
 from dia.pipeline.output_reader import OutputMissingError
-from dia.pipeline.propositions_stage import run_propositions_stage
+from dia.pipeline.propositions_stage import (
+    PropositionsEstimate,
+    PropositionsRunSummary,
+    estimate_propositions_run,
+    run_propositions_stage,
+)
 from dia.pipeline.run_options import RunOptions
 from dia.pipeline_ledger import LedgerRecord, LocalLedger, Stage, Status
 from dia.writers import InMemoryWriter
@@ -317,3 +329,57 @@ class TestDepartments:
         summary = _run(world, ledger, writer, departments=("HMRC",))
 
         assert (summary.attempted, summary.other_department) == (0, 1)
+
+
+class TestEstimate:
+    def _estimate(self, world, ledger, **options):
+        return estimate_propositions_run(
+            source=SOURCE,
+            chunk_records=world.records,
+            ledger=ledger,
+            read_output=world.read,
+            options=RunOptions(**options),
+        )
+
+    def test_it_counts_the_chunks_a_run_would_send(self, world, ledger, writer):
+        world.add("files/a.pdf")
+        world.add("files/b.pdf", OLD, texts=("One.", "Two.", "Three."))
+        proposer = Proposer()
+        estimate = self._estimate(world, ledger)
+
+        _run(world, ledger, writer, proposer)
+
+        assert estimate.chunks == sum(len(call) for call in proposer.calls) == 5
+        assert estimate.summary.attempted == 2
+
+    def test_it_counts_each_chunk_with_the_prompt_around_it(self, world, ledger):
+        world.add("files/a.pdf", texts=("12345",))
+
+        estimate = self._estimate(world, ledger)
+
+        assert estimate.characters == 5 + len(PROMPT_TEMPLATE)
+
+    def test_it_writes_and_records_nothing(self, world, ledger, writer):
+        world.add("files/a.pdf")
+
+        self._estimate(world, ledger)
+
+        assert writer.written == {} and _records(ledger) == {}
+
+    def test_it_follows_the_limit_the_departments_and_what_is_already_done(self, world, ledger, writer):
+        world.add("files/a.pdf", "2026-11-03T00:00:00Z", department="HMRC")
+        world.add("files/b.pdf", "2026-11-02T00:00:00Z", department="HMRC")
+        world.add("files/c.pdf", "2026-11-01T00:00:00Z", department="Home Office")
+        _run(world, ledger, writer, limit=1)
+
+        summary = self._estimate(world, ledger, departments=("HMRC",)).summary
+
+        assert (summary.already_done, summary.attempted, summary.other_department) == (1, 1, 1)
+
+    def test_tokens_and_cost_are_rough_figures_from_the_counts(self):
+        estimate = PropositionsEstimate(PropositionsRunSummary(), chunks=10, characters=4_000_000)
+
+        assert estimate.input_tokens == 1_000_000
+        assert estimate.output_tokens == 300_000
+        dollars = 1000 * INPUT_PRICE_PER_1000_TOKENS_USD + 300 * OUTPUT_PRICE_PER_1000_TOKENS_USD
+        assert estimate.cost_gbp == pytest.approx(dollars * GBP_PER_USD)

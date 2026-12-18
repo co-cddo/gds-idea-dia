@@ -178,8 +178,29 @@ def test_the_default_input_is_the_real_chunk_ledger(prop_ledger):
     real.return_value.records.assert_called_once_with(SOURCE, Stage.CHUNK)
 
 
+class TestEstimate:
+    def test_it_needs_no_limit_and_does_not_call_the_model_or_write(self, local_chunks, prop_ledger):
+        with patch("dia.extraction.llm.build_llm") as build:
+            result = _run("--estimate", "--input", "local")
+
+        assert result.exit_code == 0, result.output
+        out = _plain(result.output)
+        assert re.search(r"documents:\s+2", out)
+        assert re.search(r"chunks \(one model call each\):\s+4", out)
+        assert "cost (about)" in out
+        build.assert_not_called()
+        assert FakeProposer.calls == 0
+        assert not Path("output/propositions").exists()
+        assert prop_ledger.records(SOURCE, Stage.PROPOSITIONS) == []
+
+    def test_it_follows_the_limit(self, local_chunks, prop_ledger):
+        result = _run("--estimate", "--input", "local", "--limit", "1")
+
+        assert re.search(r"documents:\s+1", _plain(result.output))
+
+
 class TestOptions:
-    def test_a_limit_is_required(self):
+    def test_a_limit_is_required_unless_estimating(self):
         result = _run()
 
         assert result.exit_code == 2

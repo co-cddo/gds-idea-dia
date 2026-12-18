@@ -25,7 +25,15 @@ from datetime import UTC, datetime
 
 from llama_index.core.schema import TextNode
 
-from dia.extraction.propositions import PROPOSITIONS_METADATA_KEY, DocumentExtractionError
+from dia.chunking.embedder import CHARS_PER_TOKEN, GBP_PER_USD
+from dia.extraction.propositions import (
+    INPUT_PRICE_PER_1000_TOKENS_USD,
+    OUTPUT_PRICE_PER_1000_TOKENS_USD,
+    OUTPUT_TOKENS_PER_INPUT_TOKEN,
+    PROMPT_TEMPLATE,
+    PROPOSITIONS_METADATA_KEY,
+    DocumentExtractionError,
+)
 from dia.pipeline.models import ChunkOutput, PropositionsOutput
 from dia.pipeline.output_reader import OutputMissingError, read_chunk_output
 from dia.pipeline.run_options import RunOptions
@@ -254,3 +262,62 @@ def run_propositions_stage(
     for chunk_output in _read_pending(todo, with_output, read_output, options, summary):
         _propose_document(out, chunk_output, propose, summary)
     return summary
+
+
+@dataclass(frozen=True)
+class PropositionsEstimate:
+    """What a run would send to the model, and roughly what it would cost. Nothing is called to work this out.
+
+    Attributes:
+        summary: The documents found and left out, as in a run (`attempted` is how many would be asked about).
+        chunks: Chunks that would be sent, one model call each.
+        characters: Characters that would be sent: each chunk's text plus the prompt around it.
+    """
+
+    summary: PropositionsRunSummary
+    chunks: int
+    characters: int
+
+    @property
+    def input_tokens(self) -> int:
+        """Rough: characters over `CHARS_PER_TOKEN`."""
+        return self.characters // CHARS_PER_TOKEN
+
+    @property
+    def output_tokens(self) -> int:
+        """A guess: the model's answer as a fixed share of what it was sent."""
+        return round(self.input_tokens * OUTPUT_TOKENS_PER_INPUT_TOKEN)
+
+    @property
+    def cost_gbp(self) -> float:
+        """Rough: input and output tokens at the model's on-demand prices (in US dollars), converted at a fixed rate."""
+        dollars = (
+            self.input_tokens / 1000 * INPUT_PRICE_PER_1000_TOKENS_USD
+            + self.output_tokens / 1000 * OUTPUT_PRICE_PER_1000_TOKENS_USD
+        )
+        return dollars * GBP_PER_USD
+
+
+def estimate_propositions_run(
+    *,
+    source: str,
+    chunk_records: Iterable[LedgerRecord],
+    ledger: PipelineLedger,
+    read_output: ChunkReader = read_chunk_output,
+    options: RunOptions = RunOptions(),
+) -> PropositionsEstimate:
+    """Work out what `run_propositions_stage` would send with the same arguments, without calling the model or writing.
+
+    It reads each pending document's chunk output, so it takes about as long as reading them. It does not know
+    which chunks the answer cache already holds, so a repeated run costs less than it says.
+
+    Returns:
+        The chunks and characters the run would send, and the documents found.
+    """
+    summary = PropositionsRunSummary()
+    todo, with_output = _find_pending(source, chunk_records, ledger, options, summary)
+    chunks = characters = 0
+    for chunk_output in _read_pending(todo, with_output, read_output, options, summary):
+        chunks += len(chunk_output.chunks)
+        characters += sum(len(chunk["text"]) + len(PROMPT_TEMPLATE) for chunk in chunk_output.chunks)
+    return PropositionsEstimate(summary, chunks, characters)

@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from dia.config import ChunkingConfig
     from dia.naming import Names
     from dia.pipeline.chunk_stage import ChunkEstimate, ChunkRunSummary
-    from dia.pipeline.propositions_stage import PropositionsRunSummary
+    from dia.pipeline.propositions_stage import PropositionsEstimate, PropositionsRunSummary
     from dia.pipeline.text_stage import TextRunSummary
     from dia.pipeline_ledger import LedgerRecord, PipelineLedger
     from dia.sources.models import ResolvedLocation
@@ -1038,17 +1038,26 @@ LOCAL_PROPOSITIONS_OUTPUT = "output/propositions"
 @pipeline_app.command("propositions")
 def propositions(
     limit: Annotated[
-        int,
+        int | None,
         typer.Option(
             "--limit",
             min=1,
-            help="Ask about at most N documents, the newest first. Each chunk is one call to the model.",
+            help="Ask about at most N documents, the newest first. Required unless --estimate: "
+            "each chunk is one call to the model.",
         ),
-    ],
+    ] = None,
     departments: Annotated[
         str | None,
         typer.Option("--departments", help='Only these departments, comma-separated, ALBs included: "A,B".'),
     ] = None,
+    estimate: Annotated[
+        bool,
+        typer.Option(
+            "--estimate",
+            help="Say how many chunks, tokens and roughly what cost a run would take, without calling the model "
+            "or writing anything. Needs no --limit.",
+        ),
+    ] = False,
     input_from: Annotated[
         UpstreamInput,
         typer.Option(
@@ -1075,17 +1084,21 @@ def propositions(
 
     if running_in_ecs_task():
         raise typer.BadParameter("this stage cannot run in a task yet.", param_hint="propositions")
-    _run_propositions_here(limit, _split_departments(departments), input_from, ignore_ledger, retry_failed)
+    if limit is None and not estimate:
+        raise typer.BadParameter("a run needs a limit: each chunk is a call to the model.", param_hint="--limit")
+    _run_propositions_here(limit, _split_departments(departments), estimate, input_from, ignore_ledger, retry_failed)
 
 
 def _run_propositions_here(
-    limit: int,
+    limit: int | None,
     departments: list[str] | None,
+    estimate: bool,
     input_from: UpstreamInput,
     ignore_ledger: bool,
     retry_failed: bool,
 ) -> None:
-    """Run the propositions stage on this machine: a copy of the ledger, outputs under ./output/."""
+    """Run the propositions stage on this machine: a copy of the ledger, outputs under ./output/. With `estimate`
+    it only counts what a run would send."""
     import boto3
     from botocore.exceptions import BotoCoreError, ClientError
     from graphrag_toolkit.lexical_graph.errors import ModelError
@@ -1097,7 +1110,7 @@ def _run_propositions_here(
     from dia.extraction.propositions import Proposer
     from dia.naming import REGION, Bucket, Names
     from dia.pipeline.output_reader import read_chunk_output
-    from dia.pipeline.propositions_stage import run_propositions_stage
+    from dia.pipeline.propositions_stage import estimate_propositions_run, run_propositions_stage
     from dia.pipeline.run_options import RunOptions
     from dia.pipeline_ledger import LOCAL_LEDGER_DIRECTORY, DynamoLedger, LocalLedger, open_ledger
     from dia.sources.gats_sidecars import SOURCE_NAME
@@ -1108,15 +1121,26 @@ def _run_propositions_here(
     chunks_where = f"s3://{name_of(Bucket.CHUNKS)}/" if input_from is UpstreamInput.S3 else f"{LOCAL_CHUNK_OUTPUT}/"
     typer.echo(f"Chunks:    {chunks_where}{SOURCE_NAME}/")
     typer.echo("Ledger:    a copy in ./output/ledger/" + (" (empty)" if ignore_ledger else ""))
-    typer.echo(f"Output:    {LOCAL_PROPOSITIONS_OUTPUT}/{SOURCE_NAME}/")
-    typer.echo(f"Model:     {config.extraction_model} (on-demand calls, answers cached in ./cache/llm/)")
+    if estimate:
+        typer.echo("Estimate only: the model is not called and nothing is written.")
+    else:
+        typer.echo(f"Output:    {LOCAL_PROPOSITIONS_OUTPUT}/{SOURCE_NAME}/")
+        typer.echo(f"Model:     {config.extraction_model} (on-demand calls, answers cached in ./cache/llm/)")
 
+    options = RunOptions(
+        limit=limit, retry_failed=retry_failed, departments=tuple(departments) if departments else None
+    )
     try:
         s3 = boto3.client("s3", region_name=REGION)
-        llm = build_llm(
-            config, boto3.client("bedrock-runtime", region_name=config.region, config=llm_client_config(config))
-        )
-        propose = Proposer(llm, config)
+        propose: Proposer | None = None
+        if not estimate:
+            propose = Proposer(
+                build_llm(
+                    config,
+                    boto3.client("bedrock-runtime", region_name=config.region, config=llm_client_config(config)),
+                ),
+                config,
+            )
         chunk_records: list[LedgerRecord]
         if input_from is UpstreamInput.S3:
             chunk_records = DynamoLedger.from_names(name_of).records(SOURCE_NAME, Stage.CHUNK)
@@ -1129,6 +1153,22 @@ def _run_propositions_here(
         typer.echo(f"Error: could not start the run: {e}")
         raise typer.Exit(code=1) from None
 
+    if estimate:
+        try:
+            _print_propositions_estimate(
+                estimate_propositions_run(
+                    source=SOURCE_NAME,
+                    chunk_records=chunk_records,
+                    ledger=ledger,
+                    read_output=lambda location: read_chunk_output(location, s3),
+                    options=options,
+                )
+            )
+        except (ClientError, BotoCoreError, OSError) as e:
+            typer.echo(f"Error: {e}")
+            raise typer.Exit(code=1) from None
+        return
+
     try:
         summary: PropositionsRunSummary = run_propositions_stage(
             source=SOURCE_NAME,
@@ -1140,9 +1180,7 @@ def _run_propositions_here(
             fingerprint=propose.fingerprint,
             code_version=__version__,
             read_output=lambda location: read_chunk_output(location, s3),
-            options=RunOptions(
-                limit=limit, retry_failed=retry_failed, departments=tuple(departments) if departments else None
-            ),
+            options=options,
         )
     except (ClientError, BotoCoreError, OSError, ModelError) as e:
         typer.echo(f"Error: {e}")
@@ -1151,6 +1189,33 @@ def _run_propositions_here(
 
     typer.echo("")
     _print_propositions_summary(summary)
+
+
+def _print_propositions_estimate(estimate: PropositionsEstimate) -> None:
+    """Print what a run would send to the model, and what it would roughly cost."""
+    summary = estimate.summary
+    typer.echo("")
+    typer.echo("Would ask about")
+    for label, value in (
+        ("documents", summary.attempted),
+        ("chunks (one model call each)", f"{estimate.chunks:,}"),
+        ("input tokens (about)", f"{estimate.input_tokens:,}"),
+        ("output tokens (guess)", f"{estimate.output_tokens:,}"),
+        ("cost (about)", _format_cost(estimate.cost_gbp)),
+    ):
+        typer.echo(_format_summary_line(label, value))
+    typer.echo("\nLeft out")
+    for label, value in (
+        ("already done", summary.already_done),
+        ("no chunk output", summary.no_chunk_output),
+        ("other departments", summary.other_department),
+        ("chunk output missing", len(summary.chunk_missing)),
+    ):
+        typer.echo(_format_summary_line(label, value))
+    typer.echo(
+        "\nRough figures: about 4 characters a token, Sonnet's on-demand list price, and an output a guessed "
+        "share of the input. Chunks already in ./cache/llm/ would cost nothing. A real run gives the true numbers."
+    )
 
 
 def _print_propositions_summary(summary: PropositionsRunSummary) -> None:

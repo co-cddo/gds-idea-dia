@@ -30,6 +30,15 @@ PROPOSITIONS_METADATA_KEY = PROPOSITIONS_KEY
 """Where a chunk's propositions are kept in its metadata: the key the topics stage and the toolkit read."""
 
 
+# For `--estimate`, all rough and none measured on this code. Characters per token and the exchange rate are
+# shared with the chunk estimate. The prices are Claude Sonnet on demand, from the published list price (check
+# them against the Bedrock pricing page). The output share is a guess: the answer is a title and a list of short
+# statements, so it is shorter than the chunk, but nobody has measured by how much. The first real run replaces it.
+INPUT_PRICE_PER_1000_TOKENS_USD = 0.003
+OUTPUT_PRICE_PER_1000_TOKENS_USD = 0.015
+OUTPUT_TOKENS_PER_INPUT_TOKEN = 0.3
+
+
 class DocumentExtractionError(Exception):
     """The model rejects a chunk's text as invalid, for example because it is over the input limit."""
 
