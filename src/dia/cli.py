@@ -764,7 +764,10 @@ def chunk(
             param_hint="--ignore-ledger",
         )
     if input_from is not TextInput.S3 and (remote or in_task):
-        raise typer.BadParameter("a task always reads the real text outputs.", param_hint="--input")
+        raise typer.BadParameter(
+            "--input only applies to a local run: a --remote run (in an ECS task) always reads the real text outputs.",
+            param_hint="--input",
+        )
     if limit is None and not (remote or in_task):
         raise typer.BadParameter(
             "a local run needs a limit: embedding takes about 12 seconds a document.", param_hint="--limit"

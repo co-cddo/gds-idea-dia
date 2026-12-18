@@ -15,7 +15,7 @@ from gds_idea_cdk_constructs import DeploymentEnvironment
 from moto import mock_aws
 from typer.testing import CliRunner
 
-from dia.chunking.embedder import EmbeddingFailure
+from dia.chunking.embedder import DocumentEmbeddingError
 from dia.cli import app
 from dia.naming import Bucket, Names
 from dia.pipeline.models import TextExtractionOutput
@@ -56,7 +56,7 @@ def _text_output(key: str) -> dict:
 
 
 class FakeTitan:
-    """Stands in for `TitanEmbedder`: one hash vector per text, and a record of how many."""
+    """Stands in for `TitanEmbedder`: one hash vector per text, and a record of how many. `reject` makes it refuse."""
 
     texts = 0
     error: Exception | None = None
@@ -69,12 +69,9 @@ class FakeTitan:
         if FakeTitan.error:
             raise FakeTitan.error
         FakeTitan.texts += len(texts)
-        return [
-            EmbeddingFailure(FakeTitan.reject)
-            if FakeTitan.reject
-            else [b / 255 for b in hashlib.sha256(t.encode()).digest()[:8]]
-            for t in texts
-        ]
+        if FakeTitan.reject:
+            raise DocumentEmbeddingError(FakeTitan.reject)
+        return [[b / 255 for b in hashlib.sha256(t.encode()).digest()[:8]] for t in texts]
 
 
 @pytest.fixture(autouse=True)
@@ -184,6 +181,13 @@ def test_bad_options_are_usage_errors_and_nothing_is_opened(args, chunk_ledger):
 
     assert result.exit_code == 2
     chunk_ledger.opened.assert_not_called()
+
+
+def test_input_with_remote_says_what_a_remote_run_is(chunk_ledger):
+    result = _run("--limit", "1", "--remote", "--input", "local")
+
+    message = " ".join(_plain(result.output).replace("│", " ").split())
+    assert "a --remote run (in an ECS task) always reads the real text outputs" in message
 
 
 def test_remote_cannot_be_used_inside_a_task(monkeypatch, chunk_ledger):
