@@ -11,7 +11,7 @@ from moto import mock_aws
 
 from dia.chunking.embedder import DocumentEmbeddingError
 from dia.config import ChunkingConfig
-from dia.pipeline.chunk_stage import ChunkRunOptions, run_chunk_stage
+from dia.pipeline.chunk_stage import ChunkRunOptions, estimate_chunk_run, run_chunk_stage
 from dia.pipeline.models import TextExtractionOutput
 from dia.pipeline.text_reader import TextOutputMissingError, read_text_output
 from dia.pipeline_ledger import LedgerRecord, LocalLedger, Stage, Status
@@ -47,7 +47,7 @@ class Embedder:
         return sum(len(c) for c in self.calls)
 
 
-def _text(key: str, version: str = NEW, text: str = TEXT) -> TextExtractionOutput:
+def _text(key: str, version: str = NEW, text: str = TEXT, department: str = "HMRC") -> TextExtractionOutput:
     return TextExtractionOutput(
         key=key,
         source_name=SOURCE,
@@ -55,7 +55,7 @@ def _text(key: str, version: str = NEW, text: str = TEXT) -> TextExtractionOutpu
         version=version,
         text=text,
         chars=len(text),
-        metadata={"department_name": "HMRC"},
+        metadata={"department_name": department},
         extracted_at="2026-12-04T09:00:00+00:00",
         code_version="text-1",
     )
@@ -68,13 +68,21 @@ class World:
         self.outputs: dict[str, TextExtractionOutput] = {}
         self.records: list[LedgerRecord] = []
 
-    def add(self, key: str, version: str = NEW, text: str = TEXT, *, location: str | None = "default") -> None:
+    def add(
+        self,
+        key: str,
+        version: str = NEW,
+        text: str = TEXT,
+        *,
+        location: str | None = "default",
+        department: str = "HMRC",
+    ) -> None:
         where = f"out/{key}@{version}" if location == "default" else location
         self.records.append(
             LedgerRecord.done(SOURCE, Stage.TEXT, key, version, code_version="text-1", output_location=where)
         )
         if where:
-            self.outputs[where] = _text(key, version, text)
+            self.outputs[where] = _text(key, version, text, department)
 
     def read(self, location: str) -> TextExtractionOutput:
         try:
@@ -421,3 +429,103 @@ class TestEmbedding:
             _run(world, ledger, writer, lambda texts: [])
 
         assert _chunk_records(ledger) == {}
+
+
+class TestDepartments:
+    def _two_departments(self, world):
+        world.add("files/hmrc.pdf", "2026-11-03T00:00:00Z", department="HM Revenue and Customs")
+        world.add("files/dft.pdf", "2026-11-02T00:00:00Z", department="Department for Transport")
+
+    def test_only_the_chosen_departments_are_chunked_and_the_rest_are_counted(self, world, ledger, writer):
+        self._two_departments(world)
+
+        summary = _run(world, ledger, writer, departments=("Department for Transport",))
+
+        assert list(writer.written) == [f"{SOURCE}/files/dft.pdf.json"]
+        assert (summary.attempted, summary.other_department) == (1, 1)
+
+    def test_names_match_ignoring_case_spaces_and_the(self, world, ledger, writer):
+        world.add("files/a.pdf", department="The Home Office")
+
+        summary = _run(world, ledger, writer, departments=("  home   OFFICE",))
+
+        assert summary.done == 1
+
+    def test_other_departments_do_not_count_towards_the_limit(self, world, ledger, writer):
+        self._two_departments(world)
+
+        summary = _run(world, ledger, writer, departments=("Department for Transport",), limit=1)
+
+        assert (summary.done, summary.other_department) == (1, 1)
+
+    def test_a_document_with_no_department_is_left_out(self, world, ledger, writer):
+        world.add("files/a.pdf", department="")
+
+        summary = _run(world, ledger, writer, departments=("HMRC",))
+
+        assert (summary.attempted, summary.other_department) == (0, 1)
+
+    def test_an_empty_list_of_departments_is_refused(self):
+        with pytest.raises(ValueError, match="departments"):
+            ChunkRunOptions(departments=())
+
+
+class TestEstimate:
+    def _estimate(self, world, ledger, config=CONFIG, **options):
+        return estimate_chunk_run(
+            source=SOURCE,
+            text_records=world.records,
+            ledger=ledger,
+            config=config,
+            read_output=world.read,
+            options=ChunkRunOptions(**options),
+        )
+
+    def test_it_counts_the_windows_a_run_would_embed(self, world, ledger, writer):
+        world.add("files/a.pdf")
+        world.add("files/b.pdf", OLD)
+        embedder = Embedder()
+        estimate = self._estimate(world, ledger)
+
+        _run(world, ledger, writer, embedder)
+
+        assert estimate.windows == embedder.windows == 24
+        assert estimate.summary.attempted == 2
+
+    def test_it_writes_and_records_nothing(self, world, ledger, writer):
+        world.add("files/a.pdf")
+
+        self._estimate(world, ledger)
+
+        assert writer.written == {} and _chunk_records(ledger) == {}
+
+    def test_it_follows_the_limit_the_departments_and_what_is_already_done(self, world, ledger, writer):
+        world.add("files/a.pdf", "2026-11-03T00:00:00Z", department="HMRC")
+        world.add("files/b.pdf", "2026-11-02T00:00:00Z", department="HMRC")
+        world.add("files/c.pdf", "2026-11-01T00:00:00Z", department="Home Office")
+        _run(world, ledger, writer, limit=1)
+
+        estimate = self._estimate(world, ledger, departments=("HMRC",))
+
+        assert (estimate.summary.already_done, estimate.summary.attempted, estimate.summary.other_department) == (
+            1,
+            1,
+            1,
+        )
+
+    def test_characters_are_capped_like_what_is_sent(self, world, ledger):
+        world.add("files/a.pdf", text="word " * 18_000)  # no full stops: one sentence, one window
+        one_piece = ChunkingConfig(sentence_chunk_size=100_000, semantic_buffer_size=1)
+
+        estimate = self._estimate(world, ledger, one_piece)
+
+        assert estimate.windows == 1 and estimate.characters == 20_000
+
+    def test_tokens_cost_and_time_are_rough_figures_from_the_counts(self):
+        from dia.pipeline.chunk_stage import ChunkEstimate, ChunkRunSummary
+
+        estimate = ChunkEstimate(ChunkRunSummary(), windows=3000, characters=4_000_000)
+
+        assert estimate.tokens == 1_000_000
+        assert estimate.cost_gbp == pytest.approx(0.02 * 0.79)
+        assert estimate.seconds == pytest.approx(100)

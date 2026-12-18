@@ -129,13 +129,13 @@ def list_bucket_keys(s3_client: Any, bucket: str, prefix: str) -> list[str]:
     ]
 
 
-def _name_key(name: str) -> str:
+def name_key(name: str) -> str:
     """Return `name` in a form for comparing names: ignoring case, extra spaces and a leading `The`; `&` as `and`."""
     return " ".join(name.replace("&", " and ").split()).casefold().removeprefix("the ")
 
 
-_ALBS = {_name_key(alb): (alb, parent) for alb, parent in PARENT_MAP.items()}
-_DEPARTMENTS = {_name_key(parent): parent for parent in PARENT_MAP.values()}
+_ALBS = {name_key(alb): (alb, parent) for alb, parent in PARENT_MAP.items()}
+_DEPARTMENTS = {name_key(parent): parent for parent in PARENT_MAP.values()}
 
 
 def _text_or_none(value: object) -> str | None:
@@ -227,7 +227,7 @@ def _department_and_alb(submitter: str | None) -> tuple[str | None, str | None]:
     """Return `(department, alb)` for a submitter, in the spelling of `PARENT_MAP`."""
     if submitter is None:
         return None, None
-    key = _name_key(submitter)
+    key = name_key(submitter)
     if key in _ALBS:
         alb, parent = _ALBS[key]
         return parent, alb
@@ -249,7 +249,7 @@ def unrecognised_submitter(row: Mapping[str, Any]) -> str | None:
     Returns `None` if the submitter is known, or if the row has none.
     """
     submitter = _text_or_none(row.get(SUBMITTER_COLUMN))
-    if submitter is None or _name_key(submitter) in _ALBS or _name_key(submitter) in _DEPARTMENTS:
+    if submitter is None or name_key(submitter) in _ALBS or name_key(submitter) in _DEPARTMENTS:
         return None
     return submitter
 
@@ -312,11 +312,11 @@ def choose_documents(
 
     chosen = list(documents.items())
     if departments is not None:
-        wanted = {_name_key(name) for name in departments}
+        wanted = {name_key(name) for name in departments}
         chosen = [
             (name, sidecar)
             for name, sidecar in chosen
-            if sidecar.department_name and _name_key(sidecar.department_name) in wanted
+            if sidecar.department_name and name_key(sidecar.department_name) in wanted
         ]
 
     chosen.sort(key=_newest_first)
@@ -328,8 +328,8 @@ def unmatched_departments(documents: Mapping[str, Sidecar], departments: Iterabl
 
     Matches the way `choose_documents` does: ignoring case and extra spaces.
     """
-    present = {_name_key(sidecar.department_name) for sidecar in documents.values() if sidecar.department_name}
-    return [name for name in departments if _name_key(name) not in present]
+    present = {name_key(sidecar.department_name) for sidecar in documents.values() if sidecar.department_name}
+    return [name for name in departments if name_key(name) not in present]
 
 
 # --- labels already in the bucket, written by the previous repo's script ---

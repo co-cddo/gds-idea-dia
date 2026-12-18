@@ -138,6 +138,8 @@ uv run dia pipeline chunk --limit 2 --input local        # chunk what that run l
 uv run dia pipeline chunk --limit 2                      # chunk the real text outputs (read only; needs AWS credentials)
 uv run dia pipeline chunk --limit 10 --remote            # as a task: real ledger, chunks bucket
 uv run dia pipeline chunk --limit 10 --remote --no-wait  # start the task and return without following it
+uv run dia pipeline chunk --estimate                     # what a run would embed, and roughly what it would cost
+uv run dia pipeline chunk --limit 5 --departments "HM Revenue and Customs"
 ```
 
 Plan: `docs/plans/chunk-stage.md`. It takes the text stage's done records, newest first, skips what
@@ -147,6 +149,15 @@ one JSON per document to `./output/chunks/gats_business_cases/`. It works on a c
 and writes nothing else. A local run must have `--limit`, which counts the documents it attempts; `--ignore-ledger` and
 `--retry-failed` work as for the text stage.
 
+`--departments "A,B"` does only documents of those departments (ALBs included, matched ignoring case, extra spaces
+and a leading "The", as in the text stage). It reads each pending text output to see its department, so the
+documents of other departments are read and left out; they do not count towards `--limit`.
+
+`--estimate` (local only, no `--limit` needed) reads the pending text outputs and builds their windows, then
+prints the documents, sentence windows, characters, and a rough token count, cost and time. It calls no model
+and writes nothing. The figures are rough: about 4 characters a token, Titan's on-demand price, and about 30
+windows a second. A real run gives the true numbers.
+
 With `--remote` a task does the same with the real ledger, and writes to the chunks bucket. It embeds
 on demand too, so it takes the same time: about 12 seconds a document. Follow it with
 `dia pipeline tasks logs <id> --follow`. A task that is stopped loses only the document it was on. A
@@ -155,9 +166,10 @@ on demand too, so it takes the same time: about 12 seconds a document. Follow it
 
 What happens when something goes wrong:
 
-- Bedrock rejects a document's text (for example a window over Titan's input limit): that document is
-  recorded as failed with the reason, and the run goes on. It is skipped until it changes or you
-  pass `--retry-failed`.
+- A window longer than 20,000 characters is cut to that length for the model only (a table with no full
+  stops can be one huge "sentence"). The chunk text itself is never cut.
+- Bedrock rejects a document's text anyway: that document is recorded as failed with the reason, and the run
+  goes on. It is skipped until it changes or you pass `--retry-failed`.
 - Any other Bedrock or S3 error (throttling that outlasted the retries, no permission, an expired
   login) stops the run with exit code 1. Documents recorded before it stay recorded.
 - A text record with no output location, or a text output that is missing or at a different version,

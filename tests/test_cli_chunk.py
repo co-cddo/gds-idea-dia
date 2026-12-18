@@ -174,6 +174,8 @@ def test_input_s3_reads_the_real_text_records_and_outputs(chunk_ledger):
         ["--limit", "1", "--no-wait"],
         ["--limit", "1", "--remote", "--ignore-ledger"],
         ["--limit", "1", "--remote", "--input", "local"],
+        ["--limit", "1", "--departments", " , "],
+        ["--remote", "--estimate"],
     ],
 )
 def test_bad_options_are_usage_errors_and_nothing_is_opened(args, chunk_ledger):
@@ -237,10 +239,14 @@ def test_remote_in_prod_always_asks_even_with_a_limit():
 
 
 def test_the_task_gets_the_options_but_never_remote_or_yes():
-    result, launch = _remote("--limit", "4", "--retry-failed", "--yes", "--no-wait", environment=PROD)
+    result, launch = _remote(
+        "--limit", "4", "--departments", "A,B", "--retry-failed", "--yes", "--no-wait", environment=PROD
+    )  # fmt: skip
 
     assert result.exit_code == 0, result.output
-    launch.assert_called_once_with(["pipeline", "chunk", "--limit", "4", "--retry-failed"], wait=False)
+    launch.assert_called_once_with(
+        ["pipeline", "chunk", "--limit", "4", "--departments", "A,B", "--retry-failed"], wait=False
+    )
 
 
 # --- inside a task ---
@@ -307,6 +313,45 @@ def test_inside_a_task_a_bedrock_error_stops_the_run_and_records_nothing(in_task
     assert chunk_ledger.records(SOURCE, Stage.CHUNK) == []
 
 
+# --- --departments and --estimate ---
+
+
+def test_departments_limit_a_local_run(local_text, chunk_ledger):
+    result = _run("--limit", "2", "--input", "local", "--departments", "Department for Transport")
+
+    assert result.exit_code == 0, result.output
+    assert re.search(r"attempted:\s+0", _plain(result.output))
+    assert re.search(r"other departments:\s+2", _plain(result.output))
+
+
+def test_departments_match_the_documents_department(local_text, chunk_ledger):
+    result = _run("--limit", "2", "--input", "local", "--departments", "hmrc,Home Office")
+
+    assert re.search(r"attempted:\s+2", _plain(result.output))
+
+
+def test_estimate_needs_no_limit_calls_nothing_and_writes_nothing(local_text, chunk_ledger):
+    result = _run("--estimate", "--input", "local")
+
+    out = _plain(result.output)
+    assert result.exit_code == 0, result.output
+    assert FakeTitan.texts == 0
+    assert not Path("output/chunks").exists()
+    assert chunk_ledger.records(SOURCE, Stage.CHUNK) == []
+    assert "Estimate only" in out
+    assert re.search(r"documents:\s+2", out)
+    assert re.search(r"sentence windows to embed:\s+24", out)
+    assert re.search(r"cost \(about\):\s+£0\.000\d", out)
+    assert re.search(r"time \(about\):\s+1 seconds", out)
+    assert "Rough figures" in out
+
+
+def test_estimate_follows_limit_and_departments(local_text, chunk_ledger):
+    result = _run("--estimate", "--input", "local", "--limit", "1", "--departments", "HMRC")
+
+    assert re.search(r"documents:\s+1", _plain(result.output))
+
+
 def test_a_bedrock_error_stops_the_run_and_records_nothing(local_text, chunk_ledger):
     FakeTitan.error = ClientError({"Error": {"Code": "AccessDeniedException", "Message": "no"}}, "InvokeModel")
 
@@ -325,3 +370,20 @@ def test_a_failed_document_is_listed_and_the_exit_code_is_zero(local_text, chunk
     assert result.exit_code == 0
     out = _plain(result.output)
     assert "Failed" in out and "a window is over the limit" in out
+
+
+@pytest.mark.parametrize(
+    ("seconds", "expected"),
+    [(5, "5 seconds"), (600, "10 minutes"), (7200, "2.0 hours"), (140_000, "38.9 hours")],
+)
+def test_estimated_time_reads_in_the_right_unit(seconds, expected):
+    from dia.cli import _format_duration
+
+    assert _format_duration(seconds) == expected
+
+
+@pytest.mark.parametrize(("pounds", "expected"), [(0.0013, "£0.0013"), (25.4, "£25.40")])
+def test_estimated_cost_keeps_decimals_for_small_amounts(pounds, expected):
+    from dia.cli import _format_cost
+
+    assert _format_cost(pounds) == expected

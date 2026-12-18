@@ -82,8 +82,8 @@ dia pipeline chunk [--limit N] [--departments "A,B"] [--input s3|local] [--estim
                    [--ignore-ledger] [--retry-failed] [--remote] [--yes] [--no-wait]
 ```
 
-The options arrive slice by slice (below). `--remote`, the confirmations and the usage
-errors follow `dia pipeline text`.
+`--remote`, the confirmations and the usage errors follow `dia pipeline text`. `--estimate`
+is local only, and needs no `--limit`.
 
 ## The slices
 
@@ -102,9 +102,14 @@ replaces. Each ends with a real run, whose numbers go in the handover.
    with slice 1's output; record the time per document and any throttling.
 3. **Deferred: batch embeddings** (#102). Only if the numbers from slice 2 say on-demand is
    too slow or too dear for prod.
-4. **Cost and scale, before prod.** `--estimate`, cutting windows over the token limit
-   down so those documents no longer fail, and `--departments`.
-   *Check:* `--estimate` for all of prod (about 11,600 documents).
+4. **Cost and scale, before prod.** Built. A window over 20,000 characters is cut for the
+   model only (`MAX_EMBED_CHARS`), so those documents no longer fail. `--departments` (same
+   matching as the text stage). `--estimate` (local only): the documents, windows, characters,
+   and rough tokens, cost and time, with no model call. The cost and time are rough: 4
+   characters a token, Titan's on-demand price (about $0.00002 per 1,000 tokens, shown in pounds at a fixed 0.79 to the dollar), and 30
+   windows a second (measured in #52).
+   *Check:* `--estimate` for all of prod (about 11,600 documents), then compare it with a
+   real run's numbers.
 
 ## To check before the first remote run
 
