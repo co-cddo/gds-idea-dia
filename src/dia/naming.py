@@ -32,6 +32,7 @@ class Bucket(StrEnum):
     """The S3 buckets this project creates."""
 
     TEXT_EXTRACTED = "text-extracted"
+    CHUNKS = "chunks"
     GRAPH_RAW = "graph-raw"
     GRAPH_VALIDATED = "graph-validated"
     BATCH = "batch"

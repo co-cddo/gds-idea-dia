@@ -36,6 +36,7 @@ from dia.sources.models import ResolvedLocation, resolve
 # Buckets the buckets check heads: the ones the pipeline uses.
 PREFLIGHT_BUCKETS: tuple[Bucket, ...] = (
     Bucket.TEXT_EXTRACTED,
+    Bucket.CHUNKS,
     Bucket.GRAPH_RAW,
     Bucket.GRAPH_VALIDATED,
     Bucket.BATCH,

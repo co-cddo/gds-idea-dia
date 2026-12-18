@@ -7,6 +7,7 @@ ChunkingConfig holds the text splitting strategy. Per-document-type chunking is
 derived from DocumentType, not configured globally.
 """
 
+import hashlib
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -31,6 +32,18 @@ class ChunkingConfig(BaseModel, frozen=True):
     use_semantic_splitting: bool = True
     semantic_buffer_size: int = Field(default=3, gt=0)
     semantic_breakpoint_threshold: int = Field(default=97, gt=0, le=100)
+
+    def fingerprint(self, embeddings_model: str) -> str:
+        """A short, stable hash of everything that decides where chunks are cut.
+
+        Args:
+            embeddings_model: The model that embeds the sentence windows.
+
+        Returns:
+            Eight hex characters. The same settings always give the same value.
+        """
+        canonical = self.model_dump_json() + "|" + embeddings_model
+        return hashlib.sha256(canonical.encode()).hexdigest()[:8]
 
 
 class ExtractionConfig(BaseModel, frozen=True):

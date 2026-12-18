@@ -222,12 +222,12 @@ def test_task_role_can_use_the_pipeline_ledger_table(dev):
     assert "PipelineLedger" in resources
 
 
-def test_task_role_can_read_and_write_four_pipeline_buckets_and_only_read_agent_reports(dev):
+def test_task_role_can_read_and_write_five_pipeline_buckets_and_only_read_agent_reports(dev):
     s3_statements = [s for s in _statements(dev.template) if any(a.startswith("s3:") for a in _actions(s))]
     writers = [s for s in s3_statements if any(a.startswith("s3:PutObject") for a in _actions(s))]
     readers = [s for s in s3_statements if s not in writers]
 
-    assert len(writers) == 4
+    assert len(writers) == 5
     (reader,) = readers
     assert not any(a.startswith(("s3:Put", "s3:Delete")) for a in _actions(reader))
 
@@ -250,6 +250,15 @@ def test_task_role_can_reach_every_bucket_preflight_checks(dev):
     for bucket in PREFLIGHT_BUCKETS:
         logical_id = bucket_ids[dev.config.names(bucket)]
         assert logical_id in granted, f"task role has no access to {bucket}"
+
+
+def test_task_role_can_invoke_only_the_embedding_model(dev):
+    statement = _statement_with_sid(dev.template, "InvokeEmbeddingModel")
+
+    assert (_actions(statement), statement["Resource"]) == (
+        ["bedrock:InvokeModel"],
+        "arn:aws:bedrock:eu-west-2::foundation-model/amazon.titan-embed-text-v2:0",
+    )
 
 
 def test_task_role_can_use_neptune(dev):

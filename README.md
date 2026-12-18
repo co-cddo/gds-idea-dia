@@ -16,6 +16,7 @@ uv run dia --version
 - `dia pipeline preflight` — check that this process can do what the pipeline needs (see below)
 - `dia pipeline metadata` — label the GATS documents from the exports: a dry run, or with `--write` the real thing (see below)
 - `dia pipeline text` — Stage 1 of the graph: extract the text of the GATS documents, with each one's label (see below)
+- `dia pipeline chunk` — Stage 2 of the graph: split each document's text into chunks, locally or as a task (see below)
 - `dia pipeline ledger list` and `status` — see what each stage has done to each document (see below)
 
 ### Metadata labels
@@ -128,6 +129,52 @@ asks first, in dev unless there is a `--limit`, and always in production (`--yes
 `--remote` runs the image that is deployed (the task definition's), not your working tree. A new or
 changed command only works with `--remote` after the change is merged to `dev` and CI has deployed
 it; before that the task stops with "No such command". Try it with a local run first.
+
+### The chunk stage
+
+```bash
+uv run dia pipeline text --limit 2                       # a local text run first, so there is something to chunk
+uv run dia pipeline chunk --limit 2 --input local        # chunk what that run left in ./output/
+uv run dia pipeline chunk --limit 2                      # chunk the real text outputs (read only; needs AWS credentials)
+uv run dia pipeline chunk --limit 10 --remote            # as a task: real ledger, chunks bucket
+uv run dia pipeline chunk --limit 10 --remote --no-wait  # start the task and return without following it
+uv run dia pipeline chunk --estimate                     # what a run would embed, and roughly what it would cost
+uv run dia pipeline chunk --limit 5 --departments "HM Revenue and Customs"
+```
+
+Plan: `docs/plans/chunk-stage.md`. It takes the text stage's done records, newest first, skips what
+this stage already has at that version, and for each document reads its text output, embeds the
+sentence windows with on-demand Titan calls (about 12 seconds a document), cuts the chunks and writes
+one JSON per document to `./output/chunks/gats_business_cases/`. It works on a copy of the ledger
+and writes nothing else. A local run must have `--limit`, which counts the documents it attempts; `--ignore-ledger` and
+`--retry-failed` work as for the text stage.
+
+`--departments "A,B"` does only documents of those departments (ALBs included, matched ignoring case, extra spaces
+and a leading "The", as in the text stage). It reads each pending text output to see its department, so the
+documents of other departments are read and left out; they do not count towards `--limit`.
+
+`--estimate` (local only, no `--limit` needed) reads the pending text outputs and builds their windows, then
+prints the documents, sentence windows, characters, and a rough token count, cost and time. It calls no model
+and writes nothing. The figures are rough: about 4 characters a token, Titan's on-demand price, and about 30
+windows a second. A real run gives the true numbers.
+
+With `--remote` a task does the same with the real ledger, and writes to the chunks bucket. It embeds
+on demand too, so it takes the same time: about 12 seconds a document. Follow it with
+`dia pipeline tasks logs <id> --follow`. A task that is stopped loses only the document it was on. A
+`--remote` run asks first, in dev unless there is a `--limit`, and always in production (`--yes` skips).
+`--input` and `--ignore-ledger` are for local runs only. Bedrock batch embeddings are not used yet (#102).
+
+What happens when something goes wrong:
+
+- A window longer than 20,000 characters is cut to that length for the model only (a table with no full
+  stops can be one huge "sentence"). The chunk text itself is never cut.
+- Bedrock rejects a document's text anyway: that document is recorded as failed with the reason, and the run
+  goes on. It is skipped until it changes or you pass `--retry-failed`.
+- Any other Bedrock or S3 error (throttling that outlasted the retries, no permission, an expired
+  login) stops the run with exit code 1. Documents recorded before it stay recorded.
+- A text record with no output location, or a text output that is missing or at a different version,
+  is counted and not recorded, so a later run looks at it again.
+- A document that gives no chunks is recorded as failed.
 
 ### The pipeline ledger
 

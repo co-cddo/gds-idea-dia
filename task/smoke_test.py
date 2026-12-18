@@ -18,10 +18,15 @@ import traceback
 
 # Modules that `dia pipeline preflight` and the task commands run through.
 TASK_MODULES = [
+    "dia.chunking.embedder",
+    "dia.chunking.nodes",
+    "dia.chunking.semantic",
     "dia.cli",
     "dia.cli_helpers",
     "dia.extractors",
     "dia.naming",
+    "dia.pipeline.chunk_stage",
+    "dia.pipeline.text_reader",
     "dia.pipeline.text_stage",
     "dia.pipeline_ledger",
     "dia.preflight",
