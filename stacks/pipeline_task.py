@@ -24,11 +24,12 @@ from gds_idea_cdk_constructs import DeploymentConfig, DeploymentEnvironment
 
 from config import AppConfig
 from dia import __version__
+from dia.config import ExtractionConfig
 from dia.runtime_config import RUNTIME_CONFIG_ENV_VAR, RUNTIME_CONFIG_RESOURCE
 from dia.sources.models import ResolvedLocation
 from stacks.neptune import NeptuneStack
 from stacks.opensearch import OpenSearchStack
-from stacks.shared.iam import permissions_boundary
+from stacks.shared.iam import grant_bedrock_invoke, permissions_boundary
 from stacks.storage import StorageStack
 
 _REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
@@ -197,6 +198,7 @@ class PipelineTaskStack(cdk.Stack):
         storage.pipeline_ledger_table.grant_read_write_data(self.task_role)
         for bucket in (
             storage.text_extracted_bucket,
+            storage.chunks_bucket,
             storage.graph_raw_bucket,
             storage.graph_validated_bucket,
             storage.batch_bucket,
@@ -206,6 +208,7 @@ class PipelineTaskStack(cdk.Stack):
         storage.agent_reports_bucket.grant_read(self.task_role)
 
         self.runtime_config_parameter.grant_read(self.task_role)
+        grant_bedrock_invoke(self.task_role, region=config.region, model_ids=[ExtractionConfig().embeddings_model])
 
         self.task_role.add_to_policy(
             iam.PolicyStatement(

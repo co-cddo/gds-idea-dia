@@ -2,10 +2,29 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from aws_cdk import aws_iam as iam
 from constructs import Construct
 
 from config import AppConfig
+
+
+def grant_bedrock_invoke(grantee: iam.IGrantable, *, region: str, model_ids: Sequence[str]) -> None:
+    """Let `grantee` call `bedrock:InvokeModel` on `model_ids`, and no other model.
+
+    Args:
+        grantee: The role to grant to.
+        region: The region the models are called in.
+        model_ids: Foundation models, such as `ExtractionConfig().embeddings_model`.
+    """
+    grantee.grant_principal.add_to_principal_policy(
+        iam.PolicyStatement(
+            sid="InvokeEmbeddingModel",
+            actions=["bedrock:InvokeModel"],
+            resources=[f"arn:aws:bedrock:{region}::foundation-model/{model_id}" for model_id in model_ids],
+        )
+    )
 
 
 def permissions_boundary(scope: Construct, construct_id: str, *, config: AppConfig) -> iam.IManagedPolicy:

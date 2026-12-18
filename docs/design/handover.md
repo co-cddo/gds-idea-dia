@@ -12,7 +12,7 @@ facts that are not obvious from the code.
 ## 1. Where things stand
 
 State on 16 December 2026. The text stage (step 10) is on `dev`, with the extractor fix and the deletions of the
-first-build text pipeline. The chunk stage's first slice is a draft PR (below). Check `gh pr list` and
+first-build text pipeline. The chunk stage's slices 1, 2 and 4 are draft PRs, stacked on each other (below). Check `gh pr list` and
 `git log origin/dev` before relying on any of this.
 
 **Built, and run for real in dev**
@@ -203,7 +203,7 @@ first-build text pipeline. The chunk stage's first slice is a draft PR (below). 
   `dia agent ask` fails when the agent is built, and `dia agent status` is FAILED overall. **Tested with mocks, and `dia agent status` has been run
   against the real dev gateway and reports `gateway: OK`** (the signing works). No agent question has been
   asked through it yet. Why not `mcp-proxy-for-aws`: every release needs `botocore>=1.41`, but `aioboto3` (the
-  `pipeline` extra) caps it below 1.40.62, and 2.x needs fastmcp 4, which graphrag-lexical-graph does
+  `pipeline` extra, removed in the chunk stage's slice 2, so this cap is gone: re-check) capped it below 1.40.62, and 2.x needs fastmcp 4, which graphrag-lexical-graph does
   not support. Revisit when either moves. Strands starts MCP clients when the `Agent` is built and
   keeps them open (a thread and a session each) until `agent.cleanup()`; nothing calls it, which is
   fine for the one-shot CLI and needs fixing before the agent runs in a long-lived process.
@@ -279,8 +279,8 @@ first-build text pipeline. The chunk stage's first slice is a draft PR (below). 
     two columns beside each other (read in the PDF's own order); scanned PDFs (they have no text and
     fail as "no text extracted").
 
-- **The chunk stage, slice 1 (`dia pipeline chunk`, step 12; local only; a draft PR).** Planned in
-  `docs/plans/chunk-stage.md` (four slices; this is the first). Built and tested with fakes, **not yet run
+- **The chunk stage, slices 1, 2 and 4 (`dia pipeline chunk`, step 12; draft PRs).** Planned in
+  `docs/plans/chunk-stage.md` (slice 3, batch, is deferred to #102). Built and tested with fakes, **not yet run
   against real Bedrock**: the first real run (`dia pipeline text --limit 2`, then `dia pipeline chunk --limit 2
   --input local`) is still to do and its numbers belong here. What exists:
   - `dia.chunking.semantic`: `build_windows(text, config)` and `replay(split, vectors, config)`, which cut
@@ -302,9 +302,38 @@ first-build text pipeline. The chunk stage's first slice is a draft PR (below). 
     counts attempts. The ledger is saved after each document. **A text record with no `output_location` is
     skipped and not recorded: the legacy import made all of dev's 5,888, so only documents the new text stage
     has done can be chunked.**
-  - Known limits: every window is one Bedrock call (about 12 s a document); a window over the token limit
-    fails its document (slice 4 cuts it down); the stored settings fingerprint is not compared with anything
-    yet; no `--remote` (slice 2) and no `--departments` (slice 4).
+  - Known limits: a local run embeds every window with one Bedrock call (about 12 s a document); the stored
+    settings fingerprint is not compared with anything yet.
+  - **Slice 4, cost and scale (built and tested with fakes; not run against real data).**
+    - `--estimate` (local only; no `--limit` needed): `estimate_chunk_run` in `dia.pipeline.chunk_stage` reads the
+      pending text outputs, builds the windows, and counts documents, windows and characters, with no model call
+      and no writes. `ChunkEstimate` turns that into rough tokens (4 characters a token), cost in pounds (Titan v2 on
+      demand, $0.00002 per 1,000 tokens from #48, converted at a fixed 0.79 pounds to the dollar, which will drift) and time (30 windows a second, from #52). **All three are
+      rough constants in `dia.chunking.embedder`, not measurements from this code; check them against the first
+      real run.**
+    - A window over `MAX_EMBED_CHARS` (20,000 characters) is cut for the model only, in
+      `TitanEmbedder`; Titan v2 takes 8,192 tokens or 50,000 characters. The chunk text is not cut, and the cap is
+      a guess below the token limit for dense text. A window that is still rejected fails its document as before.
+    - `--departments "A,B"`: matched on each text output's `department_name`, with the text stage's
+      `name_key` (now public in `dia.sources.gats_sidecars`). It has to read every pending text output to
+      see the department, so with a rare department and a large backlog it reads a lot and does little; other
+      departments' documents do not count towards `--limit` (summary line "other departments").
+    - Also: the summary label "text output missing" is shortened so it no longer runs into its column.
+  - **Slice 2, remote, on demand (built and tested with fakes; never run against real Bedrock or as a task).**
+    Bedrock batch embeddings were built and then dropped for now (#102): the code is on the branch
+    `ap/archive/chunk-stage-batch`, and nothing in `dev` uses it.
+    - Infrastructure: the `chunks` bucket (retained), read and write on it for the task role, and in preflight's
+      bucket list; the task role can call `bedrock:InvokeModel` on the Titan embedding model only
+      (`stacks/shared/iam.py: grant_bedrock_invoke`). **That permission is from AWS's reference table, not proven
+      by a real call from a task.** The batch role and the runtime config are unchanged.
+    - `dia pipeline chunk --remote [--limit N] [--retry-failed] [--yes] [--no-wait]`. Inside a task the same command
+      uses the real ledger and the chunks bucket, and embeds on demand like a local run. `--limit` is optional
+      there; a local run still needs it. Same confirmation rules as the text stage.
+    - **Known limits:** about 12 s a document, so a full prod run (about 11,600 documents) is about 39 hours on
+      one task, if the measurement holds; a window over the token limit fails its document; no time limit on a
+      task (#67). The first real runs decide whether on-demand is good enough (#102).
+    - Removed: the unused `dia.embeddings` package (the old batch splitter, the pooled embedder and the batch
+      client) and the `aioboto3` dependency.
 
 **Not started:** every stage after the chunk stage (propositions, topics, validate, embed, load).
 
@@ -314,8 +343,7 @@ package, the old ledger and its `dia ledger` commands, the filters, `TextExtract
 `docs/extract-text.md`, about 4,900 lines. It leaves the old
 DynamoDB table `dia-ledger-{phase}` deployed (CDK retains it, and the task role keeps a grant on it):
 drop it in an infra PR, since deleting a table is destructive. Still the first build, to replace or keep
-when their step comes: `graph_extraction_prompts.py` (step 14), `embeddings/` (its batch client is reworked in
-slice 2), `clients/` and the agent. `writers/` is used by the text and chunk stages. The graph extraction adapter
+when their step comes: `graph_extraction_prompts.py` (step 14), `clients/` and the agent. `writers/` is used by the text and chunk stages. The graph extraction adapter
 and source went with the chunk stage (`dia.chunking.nodes` and `dia.pipeline.text_reader` replace them).
 `src/dia/processing/` and `src/dia/text/` are empty packages nothing imports.
 
@@ -326,7 +354,7 @@ slice is in review. In order:
 
 ### 2.1 Open PRs
 
-Land the chunk stage's first slice, then close #53. If the AI reviewer should look again at a PR after a
+Land the chunk stage's PRs in order (#100, then #101, then slice 4), then close #53. If the AI reviewer should look again at a PR after a
 push, remove and re-add the `ai-review` label.
 
 ### 2.2 Choose the trial's documents
@@ -372,12 +400,11 @@ PDF and Word); it also needs prod deploy access (section 4).
    `code_version`), the metrics (processed, failed, skipped per stage and source) and a summary file written
    next to each run's output. Today a run only prints its summary and uses plain `logging`. Check the
    dependency fits the task image.
-6. **Step 12, the chunk stage,** in four slices (`docs/plans/chunk-stage.md`): (1) a local run, built, with its
-   real run still to do; (2) remote runs with a Bedrock batch job, padded to 100 records (the `chunks` bucket,
-   Bedrock and `iam:PassRole` permissions on the task role, the batch role's ARN in the runtime config, a
-   preflight check, `--remote`); (3) surviving a stopped task (a `submitted` ledger record holding the job ARN,
-   plus an S3 manifest per job); (4) cost and scale (`--estimate`, long windows cut down, `--departments`).
-   Before slice 2, check that Titan batch jobs run in eu-west-2 on our account and the batch quotas.
+6. **Step 12, the chunk stage,** in slices (`docs/plans/chunk-stage.md`): (1) a local run, built, with its real run
+   still to do; (2) built, not yet run: remote runs, embedding on demand (the `chunks` bucket, permission to call
+   the model, `--remote`); (3) deferred: Bedrock batch embeddings (#102), only if the numbers from the real runs
+   say on-demand is too slow or too dear; (4) built: `--estimate`, long windows cut for the
+   model, `--departments`. The real runs are still to do (section 1).
 7. **Steps 13 and 14, propositions and topics:** Bedrock batch inference through the toolkit's batch
    extractors, driven directly (spec 3.1), padded to 100 records.
 8. **Step 15, validate:** pure Python; port the old repo's `topic_reconciliation.py` and
@@ -582,7 +609,7 @@ changes, so any output made before #90 stays as it was.
 
 ## 3. Open PRs, branches and issues
 
-**Open PRs.** The chunk stage's first slice (step 12). #53 (the chunking draft) can be closed: see below.
+**Open PRs.** The chunk stage's slices (step 12): #100 (1), #101 (2), and slice 4 on top of #101. #53 (the chunking draft) can be closed: see below.
 Merged for step 10: #93 (removes the first-build text pipeline), #91 (reading a source), #94 (the text stage and `dia pipeline text`; it replaces #92 and #89, which
 were merged into the stack branches by mistake and reverted) and #90 (extractors: each table once, in reading
 order).
@@ -833,8 +860,8 @@ what you don't need.
   are `dia pipeline ledger`. `dia agent status` is effectively the agent's own
   preflight.
 - **Stages:** text, chunk, propositions, topics, validate, embed, load. Purge and prune
-  are separate, and prune is deferred. Stages that call Bedrock always use batch jobs,
-  padded to Bedrock's 100-record minimum.
+  are separate, and prune is deferred. Stages that call Bedrock are meant to use batch jobs,
+  padded to Bedrock's 100-record minimum, except the chunk stage, which embeds on demand for now (#102).
 - **Reference code for validate:** the old repo `gds-idea-assurance-knowledge-graphs`
   (`src/topic_reconciliation.py`, `src/post_processing.py`). Its reconciliation works
   per file.

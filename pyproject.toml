@@ -43,7 +43,6 @@ dependencies = [
 # Document pipeline stages (the text stage, chunking, graph extraction, ...). The task image installs only this.
 pipeline = [
     "llama-index-core>=0.14.24,<0.15",   # semantic.py calls the splitter's private methods: keep this range tight
-    "aioboto3>=13.0.0",
     "graphrag-lexical-graph>=3.19.1",
     "llama-index-vector-stores-opensearch>=0.6.2",
     "numpy<2",                          # pinned: blis (spacy, via graphrag-lexical-graph) requires numpy<2

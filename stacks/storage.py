@@ -19,6 +19,7 @@ class StorageStack(cdk.Stack):
     Resources:
         S3 Buckets:
             - text-extracted: Extracted text JSON (staging area between text and graph extraction)
+            - chunks: One JSON per document of its chunks (output of the chunk stage)
             - graph-raw: Raw graph extraction JSON output
             - graph-validated: Normalised/validated output ready for Neptune/AOSS
             - batch: Bedrock batch inference working area (transient)
@@ -43,6 +44,7 @@ class StorageStack(cdk.Stack):
         super().__init__(scope, construct_id, **kwargs)
 
         self.text_extracted_bucket = self._data_bucket("TextExtracted", config.names, Bucket.TEXT_EXTRACTED)
+        self.chunks_bucket = self._data_bucket("Chunks", config.names, Bucket.CHUNKS)
         self.graph_raw_bucket = self._data_bucket("GraphRaw", config.names, Bucket.GRAPH_RAW)
         self.graph_validated_bucket = self._data_bucket("GraphValidated", config.names, Bucket.GRAPH_VALIDATED)
 

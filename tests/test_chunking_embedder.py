@@ -7,14 +7,20 @@ import threading
 import pytest
 from botocore.exceptions import ClientError
 
-from dia.chunking.embedder import CONCURRENCY, DocumentEmbeddingError, TitanEmbedder, bedrock_client_config
+from dia.chunking.embedder import (
+    CONCURRENCY,
+    MAX_EMBED_CHARS,
+    DocumentEmbeddingError,
+    TitanEmbedder,
+    bedrock_client_config,
+)
 
 
 def _error(code: str, message: str = "boom") -> ClientError:
     return ClientError({"Error": {"Code": code, "Message": message}}, "InvokeModel")
 
 
-class FakeBedrock:
+class FakeRuntime:
     def __init__(self, fail: dict[str, Exception] | None = None):
         self.fail = fail or {}
         self.calls: list[dict] = []
@@ -29,46 +35,43 @@ class FakeBedrock:
         return {"body": io.BytesIO(json.dumps({"embedding": [float(len(text))]}).encode())}
 
 
-def test_each_text_is_one_call_and_the_order_is_kept():
-    bedrock = FakeBedrock()
+class TestTitanEmbedder:
+    def test_each_text_is_one_call_and_the_order_is_kept(self):
+        runtime = FakeRuntime()
 
-    vectors = TitanEmbedder(bedrock, model_id="the-model")(["a", "bbb", "cc"])
+        vectors = TitanEmbedder(runtime, model_id="the-model")(["a", "bbb", "cc"])
 
-    assert vectors == [[1.0], [3.0], [2.0]]
-    assert sorted(c["text"] for c in bedrock.calls) == ["a", "bbb", "cc"]
-    assert {c["modelId"] for c in bedrock.calls} == {"the-model"}
+        assert vectors == [[1.0], [3.0], [2.0]]
+        assert sorted(c["text"] for c in runtime.calls) == ["a", "bbb", "cc"]
+        assert {c["modelId"] for c in runtime.calls} == {"the-model"}
 
+    def test_no_texts_make_no_calls(self):
+        runtime = FakeRuntime()
 
-def test_no_texts_make_no_calls():
-    bedrock = FakeBedrock()
+        assert TitanEmbedder(runtime, model_id="m")([]) == []
+        assert runtime.calls == []
 
-    assert TitanEmbedder(bedrock, model_id="m")([]) == []
-    assert bedrock.calls == []
+    def test_calls_run_in_several_threads(self):
+        runtime = FakeRuntime()
 
+        TitanEmbedder(runtime, model_id="m", concurrency=4)([f"text {i}" for i in range(40)])
 
-def test_calls_run_in_several_threads():
-    bedrock = FakeBedrock()
+        assert len(runtime.threads) > 1
 
-    TitanEmbedder(bedrock, model_id="m", concurrency=4)([f"text {i}" for i in range(40)])
+    def test_an_invalid_text_is_a_document_error(self):
+        runtime = FakeRuntime({"bad": _error("ValidationException", "Too many input tokens")})
 
-    assert len(bedrock.threads) > 1
+        with pytest.raises(DocumentEmbeddingError, match="Too many input tokens"):
+            TitanEmbedder(runtime, model_id="m")(["ok", "bad", "fine"])
 
+    @pytest.mark.parametrize("code", ["ThrottlingException", "ExpiredTokenException", "AccessDeniedException"])
+    def test_any_other_error_is_not_hidden(self, code):
+        runtime = FakeRuntime({"x": _error(code)})
 
-def test_an_invalid_text_is_a_document_error():
-    bedrock = FakeBedrock({"bad": _error("ValidationException", "Too many input tokens")})
+        with pytest.raises(ClientError) as raised:
+            TitanEmbedder(runtime, model_id="m")(["x"])
 
-    with pytest.raises(DocumentEmbeddingError, match="Too many input tokens"):
-        TitanEmbedder(bedrock, model_id="m")(["ok", "bad"])
-
-
-@pytest.mark.parametrize("code", ["ThrottlingException", "ExpiredTokenException", "AccessDeniedException"])
-def test_any_other_error_is_not_hidden(code):
-    bedrock = FakeBedrock({"x": _error(code)})
-
-    with pytest.raises(ClientError) as raised:
-        TitanEmbedder(bedrock, model_id="m")(["x"])
-
-    assert raised.value.response["Error"]["Code"] == code
+        assert raised.value.response["Error"]["Code"] == code
 
 
 def test_the_client_has_a_connection_for_every_call_in_flight():
@@ -76,3 +79,20 @@ def test_the_client_has_a_connection_for_every_call_in_flight():
 
     assert config.max_pool_connections == CONCURRENCY
     assert config.retries["mode"] == "adaptive"
+
+
+class TestOverLongWindows:
+    def test_a_window_over_the_limit_is_cut_for_the_model_and_the_document_does_not_fail(self):
+        runtime = FakeRuntime()
+
+        (vector,) = TitanEmbedder(runtime, model_id="m")(["x" * (MAX_EMBED_CHARS + 5000)])
+
+        assert vector == [float(MAX_EMBED_CHARS)]
+        assert len(runtime.calls[0]["text"]) == MAX_EMBED_CHARS
+
+    def test_a_short_window_is_sent_whole(self):
+        runtime = FakeRuntime()
+
+        TitanEmbedder(runtime, model_id="m")(["short"])
+
+        assert runtime.calls[0]["text"] == "short"
