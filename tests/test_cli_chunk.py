@@ -341,7 +341,7 @@ def test_estimate_needs_no_limit_calls_nothing_and_writes_nothing(local_text, ch
     assert "Estimate only" in out
     assert re.search(r"documents:\s+2", out)
     assert re.search(r"sentence windows to embed:\s+24", out)
-    assert re.search(r"cost \(about\):\s+\$0\.000\d", out)
+    assert re.search(r"cost \(about, USD\):\s+\$0\.000\d", out)
     assert re.search(r"time \(about\):\s+1 seconds", out)
     assert "Rough figures" in out
 

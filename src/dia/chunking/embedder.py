@@ -32,7 +32,7 @@ MAX_EMBED_CHARS = 20_000
 # Embeddings v2 on demand (about $0.21 for 10.7 million tokens in #48). Windows per second is 7,448 windows in
 # 245 seconds at 8 calls in flight (#52).
 CHARS_PER_TOKEN = 4
-PRICE_PER_1000_TOKENS = 0.00002
+PRICE_PER_1000_TOKENS = 0.00002  # US dollars
 WINDOWS_PER_SECOND = 30
 
 
