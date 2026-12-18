@@ -63,3 +63,6 @@ notebooks/cache/
 
 # macOS Finder metadata
 **/.DS_Store
+
+# The toolkit's LLM answer cache (./cache/llm/), written by local propositions and topics runs.
+cache/

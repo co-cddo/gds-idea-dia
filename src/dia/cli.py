@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from dia.config import ChunkingConfig
     from dia.naming import Names
     from dia.pipeline.chunk_stage import ChunkEstimate, ChunkRunSummary
+    from dia.pipeline.propositions_stage import PropositionsRunSummary
     from dia.pipeline.text_stage import TextRunSummary
     from dia.pipeline_ledger import LedgerRecord, PipelineLedger
     from dia.sources.models import ResolvedLocation
@@ -28,8 +29,8 @@ if TYPE_CHECKING:
 LOCAL_TEXT_OUTPUT = "output/text-extracted"
 
 
-class TextInput(StrEnum):
-    """Where `dia pipeline chunk` reads the text stage's records and outputs."""
+class UpstreamInput(StrEnum):
+    """Where a local stage reads the previous stage's records and outputs."""
 
     S3 = "s3"
     LOCAL = "local"
@@ -727,13 +728,13 @@ def chunk(
         ),
     ] = False,
     input_from: Annotated[
-        TextInput,
+        UpstreamInput,
         typer.Option(
             "--input",
             help="Local runs only. Where the text comes from: 's3' (the real text records and outputs, read only) "
             "or 'local' (what a local `dia pipeline text` run left in ./output/).",
         ),
-    ] = TextInput.S3,
+    ] = UpstreamInput.S3,
     ignore_ledger: Annotated[
         bool,
         typer.Option(
@@ -775,7 +776,7 @@ def chunk(
             "--ignore-ledger only applies to a local run: it would redo documents the real ledger has.",
             param_hint="--ignore-ledger",
         )
-    if input_from is not TextInput.S3 and (remote or in_task):
+    if input_from is not UpstreamInput.S3 and (remote or in_task):
         raise typer.BadParameter(
             "--input only applies to a local run: a --remote run (in an ECS task) always reads the real text outputs.",
             param_hint="--input",
@@ -823,7 +824,7 @@ def _start_chunk_task(
 
 
 def _chunk_outputs(
-    name_of: Names, in_task: bool, input_from: TextInput, ignore_ledger: bool
+    name_of: Names, in_task: bool, input_from: UpstreamInput, ignore_ledger: bool
 ) -> tuple[OutputWriter, str, str, str]:
     """Where a chunk run puts its results: the writer, the prefix recorded as each output's location, and the
     descriptions of where it reads text and keeps its ledger, for the header.
@@ -845,7 +846,9 @@ def _chunk_outputs(
             f"{name_of('pipeline-ledger')} (the real table)",
         )
     output_root = "output/chunks"
-    text_where = f"s3://{name_of(Bucket.TEXT_EXTRACTED)}/" if input_from is TextInput.S3 else f"{LOCAL_TEXT_OUTPUT}/"
+    text_where = (
+        f"s3://{name_of(Bucket.TEXT_EXTRACTED)}/" if input_from is UpstreamInput.S3 else f"{LOCAL_TEXT_OUTPUT}/"
+    )
     return (
         LocalOutputWriter(output_root),
         output_root,
@@ -858,7 +861,7 @@ def _run_chunk_here(
     limit: int | None,
     departments: list[str] | None,
     estimate: bool,
-    input_from: TextInput,
+    input_from: UpstreamInput,
     ignore_ledger: bool,
     retry_failed: bool,
     in_task: bool,
@@ -905,7 +908,7 @@ def _run_chunk_here(
             model_id=embeddings_model,
         )
         text_records: list[LedgerRecord]
-        if input_from is TextInput.S3:
+        if input_from is UpstreamInput.S3:
             text_records = DynamoLedger.from_names(name_of).records(SOURCE_NAME, Stage.TEXT)
         else:
             text_records = LocalLedger(LOCAL_LEDGER_DIRECTORY).records(SOURCE_NAME, Stage.TEXT)
@@ -1025,6 +1028,158 @@ def _print_chunk_summary(summary: ChunkRunSummary) -> None:
     if summary.text_missing:
         typer.echo("\nText output missing or at another version (run `dia pipeline text` again):")
         for key in summary.text_missing[:10]:
+            typer.echo(f"  {key}")
+
+
+LOCAL_CHUNK_OUTPUT = "output/chunks"
+LOCAL_PROPOSITIONS_OUTPUT = "output/propositions"
+
+
+@pipeline_app.command("propositions")
+def propositions(
+    limit: Annotated[
+        int,
+        typer.Option(
+            "--limit",
+            min=1,
+            help="Ask about at most N documents, the newest first. Each chunk is one call to the model.",
+        ),
+    ],
+    departments: Annotated[
+        str | None,
+        typer.Option("--departments", help='Only these departments, comma-separated, ALBs included: "A,B".'),
+    ] = None,
+    input_from: Annotated[
+        UpstreamInput,
+        typer.Option(
+            "--input",
+            help="Where the chunks come from: 's3' (the real chunk records and outputs, read only) "
+            "or 'local' (what a local `dia pipeline chunk` run left in ./output/).",
+        ),
+    ] = UpstreamInput.S3,
+    ignore_ledger: Annotated[
+        bool,
+        typer.Option("--ignore-ledger", help="Start from an empty ledger, so every document is to do."),
+    ] = False,
+    retry_failed: Annotated[
+        bool, typer.Option("--retry-failed", help="Do documents that failed at their current version again.")
+    ] = False,
+) -> None:
+    """Ask the model for the propositions of each chunk, as the third graph stage.
+
+    Runs on this machine with on-demand Bedrock calls, writes only to ./output/propositions/, and works on a
+    copy of the ledger. The model is billed by the call: answers are kept in ./cache/llm/, so asking again about
+    the same chunk is free. Remote runs are not available yet.
+    """
+    from dia.preflight import running_in_ecs_task
+
+    if running_in_ecs_task():
+        raise typer.BadParameter("this stage cannot run in a task yet.", param_hint="propositions")
+    _run_propositions_here(limit, _split_departments(departments), input_from, ignore_ledger, retry_failed)
+
+
+def _run_propositions_here(
+    limit: int,
+    departments: list[str] | None,
+    input_from: UpstreamInput,
+    ignore_ledger: bool,
+    retry_failed: bool,
+) -> None:
+    """Run the propositions stage on this machine: a copy of the ledger, outputs under ./output/."""
+    import boto3
+    from botocore.exceptions import BotoCoreError, ClientError
+    from graphrag_toolkit.lexical_graph.errors import ModelError
+
+    from dia import __version__
+    from dia.cli_helpers import detect_environment
+    from dia.config import ExtractionConfig
+    from dia.extraction.llm import build_llm, llm_client_config
+    from dia.extraction.propositions import Proposer
+    from dia.naming import REGION, Bucket, Names
+    from dia.pipeline.output_reader import read_chunk_output
+    from dia.pipeline.propositions_stage import run_propositions_stage
+    from dia.pipeline.run_options import RunOptions
+    from dia.pipeline_ledger import LOCAL_LEDGER_DIRECTORY, DynamoLedger, LocalLedger, open_ledger
+    from dia.sources.gats_sidecars import SOURCE_NAME
+    from dia.writers import LocalOutputWriter
+
+    name_of: Names = Names(detect_environment())
+    config = ExtractionConfig()
+    chunks_where = f"s3://{name_of(Bucket.CHUNKS)}/" if input_from is UpstreamInput.S3 else f"{LOCAL_CHUNK_OUTPUT}/"
+    typer.echo(f"Chunks:    {chunks_where}{SOURCE_NAME}/")
+    typer.echo("Ledger:    a copy in ./output/ledger/" + (" (empty)" if ignore_ledger else ""))
+    typer.echo(f"Output:    {LOCAL_PROPOSITIONS_OUTPUT}/{SOURCE_NAME}/")
+    typer.echo(f"Model:     {config.extraction_model} (on-demand calls, answers cached in ./cache/llm/)")
+
+    try:
+        s3 = boto3.client("s3", region_name=REGION)
+        llm = build_llm(
+            config, boto3.client("bedrock-runtime", region_name=config.region, config=llm_client_config(config))
+        )
+        propose = Proposer(llm, config)
+        chunk_records: list[LedgerRecord]
+        if input_from is UpstreamInput.S3:
+            chunk_records = DynamoLedger.from_names(name_of).records(SOURCE_NAME, Stage.CHUNK)
+        else:
+            chunk_records = LocalLedger(LOCAL_LEDGER_DIRECTORY).records(SOURCE_NAME, Stage.CHUNK)
+        ledger: PipelineLedger = open_ledger(
+            SOURCE_NAME, Stage.PROPOSITIONS, names=name_of, remote=False, ignore_ledger=ignore_ledger
+        )
+    except (ClientError, BotoCoreError) as e:
+        typer.echo(f"Error: could not start the run: {e}")
+        raise typer.Exit(code=1) from None
+
+    try:
+        summary: PropositionsRunSummary = run_propositions_stage(
+            source=SOURCE_NAME,
+            chunk_records=chunk_records,
+            ledger=ledger,
+            writer=LocalOutputWriter(LOCAL_PROPOSITIONS_OUTPUT),
+            output_root=LOCAL_PROPOSITIONS_OUTPUT,
+            propose=propose,
+            fingerprint=propose.fingerprint,
+            code_version=__version__,
+            read_output=lambda location: read_chunk_output(location, s3),
+            options=RunOptions(
+                limit=limit, retry_failed=retry_failed, departments=tuple(departments) if departments else None
+            ),
+        )
+    except (ClientError, BotoCoreError, OSError, ModelError) as e:
+        typer.echo(f"Error: {e}")
+        typer.echo("The run stopped. Documents recorded before the error stay recorded.")
+        raise typer.Exit(code=1) from None
+
+    typer.echo("")
+    _print_propositions_summary(summary)
+
+
+def _print_propositions_summary(summary: PropositionsRunSummary) -> None:
+    """Print what a propositions run did."""
+    typer.echo("Documents")
+    for label, value in (
+        ("done by the chunk stage", summary.chunk_done),
+        ("no chunk output", summary.no_chunk_output),
+        ("already done", summary.already_done),
+        ("other departments", summary.other_department),
+    ):
+        typer.echo(_format_summary_line(label, value))
+    typer.echo("\nThis run")
+    for label, value in (
+        ("attempted", summary.attempted),
+        ("done", summary.done),
+        ("failed", len(summary.failed)),
+        ("chunk output missing", len(summary.chunk_missing)),
+        ("chunks sent to the model", summary.chunks),
+        ("propositions written", summary.propositions),
+    ):
+        typer.echo(_format_summary_line(label, value))
+    if summary.failed:
+        typer.echo("\nFailed (skipped until the document changes or --retry-failed):")
+        for key, reason in summary.failed[:10]:
+            typer.echo(f"  {key}: {reason}")
+    if summary.chunk_missing:
+        typer.echo("\nChunk output missing or at another version (run `dia pipeline chunk` again):")
+        for key in summary.chunk_missing[:10]:
             typer.echo(f"  {key}")
 
 
