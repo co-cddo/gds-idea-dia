@@ -157,3 +157,13 @@ class TestCache:
 
         assert len(llm.prompts) == 2
         assert not (tmp_path / "cache").exists()
+
+
+class TestFingerprint:
+    def test_it_follows_the_settings_and_the_prompt(self):
+        config = ExtractionConfig(enable_cache=False)
+
+        assert (
+            Proposer(FakeLLM(_answer_by_chunk), config).fingerprint
+            != Proposer(FakeLLM(_answer_by_chunk), config, prompt_template="Other {text} {source_info}").fingerprint
+        )

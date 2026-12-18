@@ -1,0 +1,256 @@
+"""The propositions stage: ask the model for each chunk's propositions and write them.
+
+For one source, a run:
+
+1. Takes the chunk stage's done records, newest document first, one version per document, and
+   leaves out the documents this stage already has at that version (`pending`).
+2. For each pending document, until `limit` are attempted: reads its chunk output, asks the model for
+   each chunk's propositions, writes the output, and only then records the document as done.
+
+A document is recorded as failed only for its own problem: the model rejects one of its chunks
+(`DocumentExtractionError`), or it comes back with no propositions at all. Any other error, such as an
+expired login or throttling that outlasted the retries, stops the run, so it does not mark every remaining
+document as failed.
+
+Not recorded, so a later run looks at them again: a chunk record with no output location, and a chunk
+output that is missing or at another version.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
+
+from llama_index.core.schema import TextNode
+
+from dia.extraction.propositions import PROPOSITIONS_METADATA_KEY, DocumentExtractionError
+from dia.pipeline.models import ChunkOutput, PropositionsOutput
+from dia.pipeline.output_reader import OutputMissingError, read_chunk_output
+from dia.pipeline.run_options import RunOptions
+from dia.pipeline_ledger import LedgerRecord, PipelineLedger, Stage, latest_done_records, pending
+from dia.sources.gats_sidecars import name_key
+from dia.writers import OutputWriter
+
+logger = logging.getLogger(__name__)
+
+Proposer = Callable[[Sequence[TextNode]], list[list[str]]]
+ChunkReader = Callable[[str], ChunkOutput]
+
+
+@dataclass
+class PropositionsRunSummary:
+    """What a run did.
+
+    Attributes:
+        chunk_done: Documents the chunk stage has done.
+        no_chunk_output: Of those, ones with no output location. Not recorded.
+        other_department: Pending documents read and left out because they are not of the chosen departments.
+        already_done: Documents this stage had at their current version.
+        chunk_missing: Chosen documents whose chunk output is missing or at another version. Not recorded.
+        attempted: Documents asked about, whether they worked or not.
+        done: Documents written and recorded.
+        failed: Documents recorded as failed, with the reason.
+        chunks: Chunks sent to the model.
+        propositions: Propositions written.
+    """
+
+    chunk_done: int = 0
+    no_chunk_output: int = 0
+    other_department: int = 0
+    already_done: int = 0
+    chunk_missing: list[str] = field(default_factory=list)
+    attempted: int = 0
+    done: int = 0
+    failed: list[tuple[str, str]] = field(default_factory=list)
+    chunks: int = 0
+    propositions: int = 0
+
+
+def _department(output: ChunkOutput) -> str:
+    """The document's department, from its chunks' metadata (every chunk carries the same)."""
+    for chunk in output.chunks:
+        return str(chunk.get("metadata", {}).get("department_name") or "")
+    return ""
+
+
+def _find_pending(
+    source: str,
+    chunk_records: Iterable[LedgerRecord],
+    ledger: PipelineLedger,
+    options: RunOptions,
+    summary: PropositionsRunSummary,
+) -> tuple[list[str], dict[str, LedgerRecord]]:
+    """The keys still to do, newest first, and the chunk record of each document that has an output.
+
+    Counts what it leaves out in `summary`.
+    """
+    records_by_key: dict[str, LedgerRecord] = latest_done_records(chunk_records)
+    summary.chunk_done = len(records_by_key)
+    with_output: dict[str, LedgerRecord] = {key: r for key, r in records_by_key.items() if r.output_location}
+    summary.no_chunk_output = len(records_by_key) - len(with_output)
+    versions: dict[str, str] = {
+        key: r.version for key, r in sorted(with_output.items(), key=lambda item: item[1].version, reverse=True)
+    }
+    todo: list[str] = pending(versions, ledger.records(source, Stage.PROPOSITIONS), retry_failed=options.retry_failed)
+    summary.already_done = len(versions) - len(todo)
+    return todo, with_output
+
+
+def _read_pending(
+    todo: list[str],
+    with_output: dict[str, LedgerRecord],
+    read_output: ChunkReader,
+    options: RunOptions,
+    summary: PropositionsRunSummary,
+) -> Iterator[ChunkOutput]:
+    """Read the pending documents' chunk outputs one at a time, as far as the limit. Counts what it skips."""
+    wanted: set[str] | None = None if options.departments is None else {name_key(d) for d in options.departments}
+    for key in todo:
+        if options.limit is not None and summary.attempted >= options.limit:
+            break
+        chunk_record: LedgerRecord = with_output[key]
+        try:
+            output: ChunkOutput = read_output(chunk_record.output_location)
+        except OutputMissingError:
+            logger.warning("no chunk output for %s at %s", key, chunk_record.output_location)
+            summary.chunk_missing.append(key)
+            continue
+        if output.version != chunk_record.version:
+            logger.warning("chunk output of %s is at version %s, not %s", key, output.version, chunk_record.version)
+            summary.chunk_missing.append(key)
+            continue
+        if wanted is not None and name_key(_department(output)) not in wanted:
+            summary.other_department += 1
+            continue
+        summary.attempted += 1
+        yield output
+
+
+@dataclass(frozen=True)
+class _Output:
+    """Where and how a run writes and records each document."""
+
+    source: str
+    ledger: PipelineLedger
+    writer: OutputWriter
+    output_root: str
+    fingerprint: str
+    code_version: str
+
+
+def _fail_document(out: _Output, chunk_output: ChunkOutput, reason: str, summary: PropositionsRunSummary) -> None:
+    """Record that the document failed and why, and count it."""
+    logger.warning("%s failed: %s", chunk_output.key, reason)
+    summary.failed.append((chunk_output.key, reason))
+    out.ledger.record(
+        [
+            LedgerRecord.failed(
+                out.source,
+                Stage.PROPOSITIONS,
+                chunk_output.key,
+                chunk_output.version,
+                code_version=out.code_version,
+                reason=reason,
+            )
+        ]
+    )
+
+
+def _write_and_record(out: _Output, chunk_output: ChunkOutput, nodes: list[TextNode]) -> None:
+    """Write the document's output, then record it as done. A failed write records nothing."""
+    result = PropositionsOutput(
+        key=chunk_output.key,
+        source_name=out.source,
+        version=chunk_output.version,
+        fingerprint=out.fingerprint,
+        code_version=out.code_version,
+        proposed_at=datetime.now(tz=UTC).isoformat(),
+        chunks=[node.to_dict() for node in nodes],
+    )
+    output_key = f"{out.source}/{chunk_output.key}.json"
+    out.writer.write(output_key, asdict(result))
+    out.ledger.record(
+        [
+            LedgerRecord.done(
+                out.source,
+                Stage.PROPOSITIONS,
+                chunk_output.key,
+                chunk_output.version,
+                code_version=out.code_version,
+                output_location=f"{out.output_root}/{output_key}",
+            )
+        ]
+    )
+
+
+def _propose_document(
+    out: _Output, chunk_output: ChunkOutput, propose: Proposer, summary: PropositionsRunSummary
+) -> None:
+    """Ask the model about one document's chunks, then write and record it, or record why it failed."""
+    nodes: list[TextNode] = [TextNode.from_dict(dict(chunk)) for chunk in chunk_output.chunks]
+    summary.chunks += len(nodes)
+    try:
+        proposed: list[list[str]] = propose(nodes)
+    except DocumentExtractionError as error:
+        _fail_document(out, chunk_output, str(error), summary)
+        return
+    if len(proposed) != len(nodes):
+        raise RuntimeError(f"propose gave {len(proposed)} results for {len(nodes)} chunks")
+
+    count: int = sum(len(propositions) for propositions in proposed)
+    if count == 0:
+        _fail_document(out, chunk_output, "no propositions", summary)
+        return
+    for node, propositions in zip(nodes, proposed, strict=True):
+        node.metadata[PROPOSITIONS_METADATA_KEY] = propositions
+
+    _write_and_record(out, chunk_output, nodes)
+    summary.done += 1
+    summary.propositions += count
+
+
+def run_propositions_stage(
+    *,
+    source: str,
+    chunk_records: Iterable[LedgerRecord],
+    ledger: PipelineLedger,
+    writer: OutputWriter,
+    output_root: str,
+    propose: Proposer,
+    fingerprint: str,
+    code_version: str,
+    read_output: ChunkReader = read_chunk_output,
+    options: RunOptions = RunOptions(),
+) -> PropositionsRunSummary:
+    """Run the propositions stage for one source.
+
+    Args:
+        source: The source's key, for example `gats_business_cases`.
+        chunk_records: The chunk stage's ledger records for the source.
+        ledger: This stage's ledger for the run (see `open_ledger`).
+        writer: Where outputs go. It is given `{source}/{document key}.json`.
+        output_root: Prefix of the output location recorded in the ledger.
+        propose: Gives each chunk's propositions, in order (a `dia.extraction.propositions.Proposer`). Raises
+            `DocumentExtractionError` for a chunk the model rejects, which fails that document; anything
+            else it raises stops the run.
+        fingerprint: Of the model settings and prompt `propose` uses, recorded in each output.
+        code_version: The version of this code, recorded with each output and record.
+        read_output: Reads a chunk output from its `output_location`.
+        options: The limit, retry and departments.
+
+    Returns:
+        What the run did.
+
+    Raises:
+        Exception: Whatever `propose`, `read_output` (other than a missing output) or the writer
+            raises. Documents recorded before the error stay recorded.
+    """
+    summary = PropositionsRunSummary()
+    todo, with_output = _find_pending(source, chunk_records, ledger, options, summary)
+    out = _Output(source, ledger, writer, output_root, fingerprint, code_version)
+
+    for chunk_output in _read_pending(todo, with_output, read_output, options, summary):
+        _propose_document(out, chunk_output, propose, summary)
+    return summary

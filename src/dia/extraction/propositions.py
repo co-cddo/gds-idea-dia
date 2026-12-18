@@ -51,15 +51,21 @@ class Proposer:
         llm: The model, from `dia.extraction.llm.build_llm`.
         config: The extraction settings. `extraction_num_threads_per_worker` chunks are asked at once, and
             `enable_cache` keeps each answer in `./cache/llm/`, so asking again costs nothing.
-        prompt_template: The prompt. Change it together with the fingerprint's input.
+        prompt_template: The prompt. It is part of `fingerprint`.
     """
 
     def __init__(self, llm: LLM, config: ExtractionConfig, prompt_template: str = PROMPT_TEMPLATE) -> None:
+        self._fingerprint: str = config.fingerprint(prompt_template)
         self._extractor = LLMPropositionExtractor(
             llm=LLMCache(llm=llm, enable_cache=config.enable_cache),
             prompt_template=prompt_template,
             num_workers=config.extraction_num_threads_per_worker,
         )
+
+    @property
+    def fingerprint(self) -> str:
+        """`ExtractionConfig.fingerprint` of the model settings and the prompt this proposer uses."""
+        return self._fingerprint
 
     def __call__(self, nodes: Sequence[TextNode]) -> list[list[str]]:
         """The propositions of each chunk, in the order of `nodes`. No nodes means no call.
