@@ -205,6 +205,18 @@ def pending(versions: Mapping[str, str], records: Iterable[LedgerRecord], *, ret
     return [key for key, version in versions.items() if (key, version) not in settled]
 
 
+def latest_done_records(records: Iterable[LedgerRecord]) -> dict[str, LedgerRecord]:
+    """The newest done record of each document, by document key. Failed records are ignored."""
+    latest: dict[str, LedgerRecord] = {}
+    for record in records:
+        if record.status is not Status.DONE:
+            continue
+        current: LedgerRecord | None = latest.get(record.document_key)
+        if current is None or record.version > current.version:
+            latest[record.document_key] = record
+    return latest
+
+
 class PipelineLedger(Protocol):
     """Where a stage's records are kept."""
 

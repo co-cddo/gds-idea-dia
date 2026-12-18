@@ -8,9 +8,10 @@ from llama_index.core.schema import TextNode
 
 from dia.chunking.embedder import DocumentEmbeddingError
 from dia.config import ChunkingConfig
-from dia.pipeline.chunk_stage import ChunkRunOptions, estimate_chunk_run, run_chunk_stage
+from dia.pipeline.chunk_stage import estimate_chunk_run, run_chunk_stage
 from dia.pipeline.models import TextExtractionOutput
 from dia.pipeline.output_reader import OutputMissingError
+from dia.pipeline.run_options import RunOptions
 from dia.pipeline_ledger import LedgerRecord, LocalLedger, Stage, Status
 from dia.writers import InMemoryWriter
 
@@ -116,7 +117,7 @@ def _run(world, ledger, writer, embedder=None, **options):
         embeddings_model=MODEL,
         code_version="chunk-1",
         read_output=world.read,
-        options=ChunkRunOptions(**options),
+        options=RunOptions(**options),
     )
 
 
@@ -185,11 +186,6 @@ def test_the_newest_document_goes_first_and_limit_counts_attempts(world, ledger,
 
     assert summary.done == 1
     assert list(writer.written) == [f"{SOURCE}/files/new.pdf.json"]
-
-
-def test_limit_must_be_at_least_one(world, ledger, writer):
-    with pytest.raises(ValueError, match="limit"):
-        ChunkRunOptions(limit=0)
 
 
 def test_failed_text_records_are_ignored(world, ledger, writer):
@@ -427,10 +423,6 @@ class TestDepartments:
 
         assert (summary.attempted, summary.other_department) == (0, 1)
 
-    def test_an_empty_list_of_departments_is_refused(self):
-        with pytest.raises(ValueError, match="departments"):
-            ChunkRunOptions(departments=())
-
 
 class TestEstimate:
     def _estimate(self, world, ledger, config=CONFIG, **options):
@@ -440,7 +432,7 @@ class TestEstimate:
             ledger=ledger,
             config=config,
             read_output=world.read,
-            options=ChunkRunOptions(**options),
+            options=RunOptions(**options),
         )
 
     def test_it_counts_the_windows_a_run_would_embed(self, world, ledger, writer):

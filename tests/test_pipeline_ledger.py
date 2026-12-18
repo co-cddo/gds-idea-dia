@@ -268,3 +268,25 @@ def test_a_copy_for_one_stage_leaves_the_local_copy_of_another_alone(table, tmp_
 def test_ignoring_the_ledger_is_refused_for_a_remote_run(table, tmp_path):
     with pytest.raises(ValueError, match="local run"):
         open_ledger(SOURCE, Stage.TEXT, names=NAMES, remote=True, ignore_ledger=True, directory=tmp_path)
+
+
+class TestLatestDoneRecords:
+    def _record(self, key, version, status="done"):
+        if status == "done":
+            return LedgerRecord.done("src", Stage.TEXT, key, version, code_version="1", output_location="x")
+        return LedgerRecord.failed("src", Stage.TEXT, key, version, code_version="1", reason="bad")
+
+    def test_the_newest_version_of_each_document_wins(self):
+        from dia.pipeline_ledger import latest_done_records
+
+        records = [self._record("a", "2026-01-01T00:00:00Z"), self._record("a", "2026-02-01T00:00:00Z")]
+
+        assert latest_done_records(records)["a"].version == "2026-02-01T00:00:00Z"
+
+    def test_failed_records_are_ignored(self):
+        from dia.pipeline_ledger import latest_done_records
+
+        records = [self._record("a", "2026-01-01T00:00:00Z"), self._record("a", "2026-02-01T00:00:00Z", "failed")]
+
+        assert latest_done_records(records)["a"].version == "2026-01-01T00:00:00Z"
+        assert latest_done_records([records[1]]) == {}

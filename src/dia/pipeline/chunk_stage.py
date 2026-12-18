@@ -38,7 +38,8 @@ from dia.chunking.semantic import WindowedText, build_windows, replay
 from dia.config import ChunkingConfig
 from dia.pipeline.models import ChunkOutput, TextExtractionOutput
 from dia.pipeline.output_reader import OutputMissingError, read_text_output
-from dia.pipeline_ledger import LedgerRecord, PipelineLedger, Stage, Status, pending
+from dia.pipeline.run_options import RunOptions
+from dia.pipeline_ledger import LedgerRecord, PipelineLedger, Stage, latest_done_records, pending
 from dia.sources.gats_sidecars import name_key
 from dia.writers import OutputWriter
 
@@ -77,41 +78,6 @@ class ChunkRunSummary:
     chunks: int = 0
 
 
-def _latest_text_records(records: Iterable[LedgerRecord]) -> dict[str, LedgerRecord]:
-    """The newest done text record of each document."""
-    latest: dict[str, LedgerRecord] = {}
-    for record in records:
-        if record.status is not Status.DONE:
-            continue
-        current: LedgerRecord | None = latest.get(record.document_key)
-        if current is None or record.version > current.version:
-            latest[record.document_key] = record
-    return latest
-
-
-@dataclass(frozen=True)
-class ChunkRunOptions:
-    """How much a run does.
-
-    Attributes:
-        limit: Attempt at most this many documents, newest first. None for all.
-        retry_failed: Do documents that failed at their current version again.
-        departments: Only documents of these departments (ALBs included, as the label has it), matched ignoring
-            case, extra spaces and a leading "The". None for all. A document is attributed to its text
-            output's `department_name`.
-    """
-
-    limit: int | None = None
-    retry_failed: bool = False
-    departments: tuple[str, ...] | None = None
-
-    def __post_init__(self) -> None:
-        if self.limit is not None and self.limit < 1:
-            raise ValueError("limit must be at least 1")
-        if self.departments is not None and not self.departments:
-            raise ValueError("departments must name at least one department")
-
-
 @dataclass(frozen=True)
 class _Prepared:
     """A document read and split into windows, waiting to be embedded."""
@@ -124,14 +90,14 @@ def _find_pending(
     source: str,
     text_records: Iterable[LedgerRecord],
     ledger: PipelineLedger,
-    options: ChunkRunOptions,
+    options: RunOptions,
     summary: ChunkRunSummary,
 ) -> tuple[list[str], dict[str, LedgerRecord]]:
     """The keys still to chunk, newest first, and the text record of each document that has an output.
 
     Counts what it leaves out in `summary`.
     """
-    records_by_key: dict[str, LedgerRecord] = _latest_text_records(text_records)
+    records_by_key: dict[str, LedgerRecord] = latest_done_records(text_records)
     summary.text_done = len(records_by_key)
     with_output: dict[str, LedgerRecord] = {key: r for key, r in records_by_key.items() if r.output_location}
     summary.no_text_output = len(records_by_key) - len(with_output)
@@ -147,7 +113,7 @@ def _read_pending(
     todo: list[str],
     with_output: dict[str, LedgerRecord],
     read_output: TextReader,
-    options: ChunkRunOptions,
+    options: RunOptions,
     summary: ChunkRunSummary,
     config: ChunkingConfig,
 ) -> Iterable[_Prepared]:
@@ -274,7 +240,7 @@ def run_chunk_stage(
     embeddings_model: str,
     code_version: str,
     read_output: TextReader = read_text_output,
-    options: ChunkRunOptions = ChunkRunOptions(),
+    options: RunOptions = RunOptions(),
 ) -> ChunkRunSummary:
     """Run the chunk stage for one source.
 
@@ -350,7 +316,7 @@ def estimate_chunk_run(
     ledger: PipelineLedger,
     config: ChunkingConfig,
     read_output: TextReader = read_text_output,
-    options: ChunkRunOptions = ChunkRunOptions(),
+    options: RunOptions = RunOptions(),
 ) -> ChunkEstimate:
     """Work out what `run_chunk_stage` would embed with the same arguments, without embedding or writing anything.
 
