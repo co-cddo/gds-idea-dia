@@ -137,6 +137,7 @@ uv run dia pipeline text --limit 2                       # a local text run firs
 uv run dia pipeline chunk --limit 2 --input local        # chunk what that run left in ./output/
 uv run dia pipeline chunk --limit 2                      # chunk the real text outputs (read only; needs AWS credentials)
 uv run dia pipeline chunk --limit 10 --remote            # as a task: real ledger, chunks bucket
+uv run dia pipeline chunk --limit 10 --remote --no-wait  # start the task and return without following it
 ```
 
 Plan: `docs/plans/chunk-stage.md`. It takes the text stage's done records, newest first, skips what
