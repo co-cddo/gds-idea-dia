@@ -34,7 +34,7 @@ from botocore.exceptions import ClientError
 
 from dia.extractors import content_type_for, get_extractor
 from dia.pipeline.models import TextExtractionOutput
-from dia.pipeline.text_reader import is_missing_key
+from dia.pipeline.output_reader import is_missing_key
 from dia.pipeline_ledger import LedgerRecord, PipelineLedger, Stage, pending
 from dia.sources.document_listing import list_prefix
 from dia.sources.gats_sidecars import choose_documents, read_labels, unmatched_departments

@@ -37,7 +37,7 @@ from dia.chunking.nodes import build_chunks
 from dia.chunking.semantic import WindowedText, build_windows, replay
 from dia.config import ChunkingConfig
 from dia.pipeline.models import ChunkOutput, TextExtractionOutput
-from dia.pipeline.text_reader import TextOutputMissingError, read_text_output
+from dia.pipeline.output_reader import OutputMissingError, read_text_output
 from dia.pipeline_ledger import LedgerRecord, PipelineLedger, Stage, Status, pending
 from dia.sources.gats_sidecars import name_key
 from dia.writers import OutputWriter
@@ -159,7 +159,7 @@ def _read_pending(
         text_record: LedgerRecord = with_output[key]
         try:
             text_output: TextExtractionOutput = read_output(text_record.output_location)
-        except TextOutputMissingError:
+        except OutputMissingError:
             logger.warning("no text output for %s at %s", key, text_record.output_location)
             summary.text_missing.append(key)
             continue

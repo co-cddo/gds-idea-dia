@@ -875,7 +875,7 @@ def _run_chunk_here(
     from dia.config import ExtractionConfig
     from dia.naming import REGION, Names
     from dia.pipeline.chunk_stage import ChunkRunOptions, estimate_chunk_run, run_chunk_stage
-    from dia.pipeline.text_reader import read_text_output
+    from dia.pipeline.output_reader import read_text_output
     from dia.pipeline_ledger import LOCAL_LEDGER_DIRECTORY, DynamoLedger, LocalLedger, open_ledger
     from dia.sources.definitions import SOURCES
     from dia.sources.gats_sidecars import SOURCE_NAME

@@ -349,7 +349,7 @@ package, the old ledger and its `dia ledger` commands, the filters, `TextExtract
 DynamoDB table `dia-ledger-{phase}` deployed (CDK retains it, and the task role keeps a grant on it):
 drop it in an infra PR, since deleting a table is destructive. Still the first build, to replace or keep
 when their step comes: `graph_extraction_prompts.py` (step 14), `clients/` and the agent. `writers/` is used by the text and chunk stages. The graph extraction adapter
-and source went with the chunk stage (`dia.chunking.nodes` and `dia.pipeline.text_reader` replace them).
+and source went with the chunk stage (`dia.chunking.nodes` and `dia.pipeline.output_reader` replace them).
 `src/dia/processing/` and `src/dia/text/` are empty packages nothing imports.
 
 ## 2. What to do next
@@ -458,7 +458,7 @@ the records every 100. If the run stops first there is no record and the documen
 longer the S3 ETag), `text`, `chars`, `metadata`, `extracted_at`, `code_version`. `metadata` is the label's
 fields (`model_dump(mode="json", exclude_none=True)`, so a missing field is left out and never `null`),
 with `date` as ISO (`2026-11-24`; the label's number `20261124` reads worse to an LLM). The chunk stage reads it back
-(`dia.pipeline.text_reader`) and leaves `metadata` visible to the LLM (`dia.chunking.nodes`). Written locally to
+(`dia.pipeline.output_reader`) and leaves `metadata` visible to the LLM (`dia.chunking.nodes`). Written locally to
 `./output/text-extracted/{source}/{key}.json`, and remotely to the text-extracted bucket at
 `{source}/{key}.json` (for example `gats_business_cases/files/<name>.pdf.json`).
 

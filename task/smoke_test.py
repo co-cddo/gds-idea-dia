@@ -26,7 +26,7 @@ TASK_MODULES = [
     "dia.extractors",
     "dia.naming",
     "dia.pipeline.chunk_stage",
-    "dia.pipeline.text_reader",
+    "dia.pipeline.output_reader",
     "dia.pipeline.text_stage",
     "dia.pipeline_ledger",
     "dia.preflight",
