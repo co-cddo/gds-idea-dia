@@ -137,6 +137,7 @@ uv run dia pipeline text --limit 2                       # a local text run firs
 uv run dia pipeline chunk --limit 2 --input local        # chunk what that run left in ./output/
 uv run dia pipeline chunk --limit 2                      # chunk the real text outputs (read only; needs AWS credentials)
 uv run dia pipeline chunk --limit 10 --remote            # as a task: real ledger, chunks bucket
+uv run dia pipeline chunk --limit 10 --remote --no-wait  # start the task and return without following it
 uv run dia pipeline chunk --estimate                     # what a run would embed, and roughly what it would cost
 uv run dia pipeline chunk --limit 5 --departments "HM Revenue and Customs"
 ```

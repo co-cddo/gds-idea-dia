@@ -1,16 +1,15 @@
 """Embed sentence windows with Titan on demand.
 
-The embedder takes a list of texts and gives back one entry per text, in order: the vector, or an
-`EmbeddingFailure` for a text the model cannot embed (for example one over its input limit). A text
-that fails does not fail the others. Anything else that goes wrong (an expired login, no permission,
-throttling that outlasted the retries) is raised and stops the run.
+The embedder takes a list of texts and gives back one vector per text, in order. A text the model
+rejects (for example one over its input limit) raises `DocumentEmbeddingError`, which fails the
+document the texts came from. Anything else that goes wrong (an expired login, no permission,
+throttling that outlasted the retries) is raised as it is and stops the run.
 """
 
 import json
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
 from typing import Any
 
 from botocore.config import Config
@@ -37,15 +36,8 @@ PRICE_PER_1000_TOKENS = 0.00002
 WINDOWS_PER_SECOND = 30
 
 
-@dataclass(frozen=True)
-class EmbeddingFailure:
-    """A text that could not be embedded, and why."""
-
-    reason: str
-
-
-Embedding = list[float] | EmbeddingFailure
-Embedder = Callable[[Sequence[str]], list[Embedding]]
+class DocumentEmbeddingError(Exception):
+    """The model rejects a text from this document, for example a window over its input limit."""
 
 
 def bedrock_client_config() -> Config:
@@ -77,22 +69,23 @@ class TitanEmbedder:
         self._model_id = model_id
         self._concurrency = concurrency
 
-    def __call__(self, texts: Sequence[str]) -> list[Embedding]:
+    def __call__(self, texts: Sequence[str]) -> list[list[float]]:
         """Embed each text, keeping the order.
 
         Raises:
-            botocore.exceptions.ClientError: Any Bedrock error other than an invalid text
-                (throttling that outlasted the retries, no permission, an expired login).
+            DocumentEmbeddingError: The model rejects a text as invalid.
+            botocore.exceptions.ClientError: Any other Bedrock error (throttling that outlasted the
+                retries, no permission, an expired login).
         """
         with ThreadPoolExecutor(self._concurrency) as pool:
             return list(pool.map(self._embed, texts))
 
-    def _embed(self, text: str) -> Embedding:
+    def _embed(self, text: str) -> list[float]:
         try:
             body = json.dumps({"inputText": embedding_input(text)})
             response = self._client.invoke_model(modelId=self._model_id, body=body)
         except ClientError as error:
             if error.response.get("Error", {}).get("Code") == "ValidationException":
-                return EmbeddingFailure(error.response["Error"].get("Message", "invalid input"))
+                raise DocumentEmbeddingError(error.response["Error"].get("Message", "invalid input")) from error
             raise
         return json.loads(response["body"].read())["embedding"]

@@ -9,7 +9,7 @@ import pytest
 from llama_index.core.schema import TextNode
 from moto import mock_aws
 
-from dia.chunking.embedder import EmbeddingFailure
+from dia.chunking.embedder import DocumentEmbeddingError
 from dia.config import ChunkingConfig
 from dia.pipeline.chunk_stage import ChunkRunOptions, estimate_chunk_run, run_chunk_stage
 from dia.pipeline.models import TextExtractionOutput
@@ -30,7 +30,7 @@ def _vector(text: str) -> list[float]:
 
 
 class Embedder:
-    """Fake model: records what it was asked, and rejects the texts that contain `fail_on`."""
+    """Fake model: records what it was asked, and rejects a document with a text that contains `fail_on`."""
 
     def __init__(self, fail_on: str | None = None):
         self.calls: list[list[str]] = []
@@ -38,10 +38,9 @@ class Embedder:
 
     def __call__(self, texts):
         self.calls.append(list(texts))
-        return [
-            EmbeddingFailure("a window is over the limit") if self.fail_on and self.fail_on in t else _vector(t)
-            for t in texts
-        ]
+        if self.fail_on and any(self.fail_on in t for t in texts):
+            raise DocumentEmbeddingError("a window is over the limit")
+        return [_vector(t) for t in texts]
 
     @property
     def windows(self) -> int:

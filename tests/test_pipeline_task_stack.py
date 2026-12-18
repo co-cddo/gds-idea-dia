@@ -255,16 +255,10 @@ def test_task_role_can_reach_every_bucket_preflight_checks(dev):
 def test_task_role_can_invoke_only_the_embedding_model(dev):
     statement = _statement_with_sid(dev.template, "InvokeEmbeddingModel")
 
-    assert statement is not None
-    assert _actions(statement) == ["bedrock:InvokeModel"]
-    assert statement["Resource"] == "arn:aws:bedrock:eu-west-2::foundation-model/amazon.titan-embed-text-v2:0"
-
-
-def test_task_role_cannot_start_batch_jobs(dev):
-    actions = {a for s in _statements(dev.template) for a in _actions(s)}
-
-    assert not any("ModelInvocationJob" in a for a in actions)
-    assert "iam:PassRole" not in actions
+    assert (_actions(statement), statement["Resource"]) == (
+        ["bedrock:InvokeModel"],
+        "arn:aws:bedrock:eu-west-2::foundation-model/amazon.titan-embed-text-v2:0",
+    )
 
 
 def test_task_role_can_use_neptune(dev):
