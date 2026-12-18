@@ -9,7 +9,7 @@ from botocore.exceptions import ClientError
 
 from dia.chunking.embedder import (
     CONCURRENCY,
-    EmbeddingFailure,
+    DocumentEmbeddingError,
     TitanEmbedder,
     bedrock_client_config,
 )
@@ -57,12 +57,11 @@ class TestTitanEmbedder:
 
         assert len(runtime.threads) > 1
 
-    def test_an_invalid_text_is_a_failure_in_its_place_and_the_others_are_embedded(self):
+    def test_an_invalid_text_is_a_document_error(self):
         runtime = FakeRuntime({"bad": _error("ValidationException", "Too many input tokens")})
 
-        results = TitanEmbedder(runtime, model_id="m")(["ok", "bad", "fine"])
-
-        assert results == [[2.0], EmbeddingFailure("Too many input tokens"), [4.0]]
+        with pytest.raises(DocumentEmbeddingError, match="Too many input tokens"):
+            TitanEmbedder(runtime, model_id="m")(["ok", "bad", "fine"])
 
     @pytest.mark.parametrize("code", ["ThrottlingException", "ExpiredTokenException", "AccessDeniedException"])
     def test_any_other_error_is_not_hidden(self, code):

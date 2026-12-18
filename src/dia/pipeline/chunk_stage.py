@@ -9,7 +9,7 @@ For one source, a run:
    document as done.
 
 A document is recorded as failed only for its own problem: one of its windows cannot be embedded
-(`EmbeddingFailure`), or it gives no chunks. Any other error, such as an expired login or a failed
+(`DocumentEmbeddingError`), or it gives no chunks. Any other error, such as an expired login or a failed
 batch job, stops the run, so it does not mark every remaining document as failed.
 
 Not recorded, so a later run looks at them again: a text record with no output location, and a
@@ -19,13 +19,13 @@ text output that is missing or at another version.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 
 from llama_index.core.schema import TextNode
 
-from dia.chunking.embedder import Embedder, Embedding, EmbeddingFailure
+from dia.chunking.embedder import DocumentEmbeddingError
 from dia.chunking.nodes import build_chunks
 from dia.chunking.semantic import WindowedText, build_windows, replay
 from dia.config import ChunkingConfig
@@ -36,6 +36,7 @@ from dia.writers import OutputWriter
 
 logger = logging.getLogger(__name__)
 
+Embedder = Callable[[Sequence[str]], list[list[float]]]
 TextReader = Callable[[str], TextExtractionOutput]
 
 
@@ -131,10 +132,10 @@ def _read_pending(
         yield _Prepared(text_output, split)
 
 
-def _embed_document(prepared: _Prepared, embed: Embedder, summary: ChunkRunSummary) -> list[Embedding]:
+def _embed_document(prepared: _Prepared, embed: Embedder, summary: ChunkRunSummary) -> list[list[float]]:
     """Embed the document's windows, one embedding per window. No windows means no call."""
     texts: list[str] = prepared.split.windows
-    embeddings: list[Embedding] = embed(texts) if texts else []
+    embeddings: list[list[float]] = embed(texts) if texts else []
     if len(embeddings) != len(texts):
         raise RuntimeError(f"embed gave {len(embeddings)} results for {len(texts)} texts")
     summary.windows += len(texts)
@@ -196,21 +197,21 @@ def _write_and_record(out: _Output, text_output: TextExtractionOutput, nodes: li
     )
 
 
-def _finish_document(out: _Output, prepared: _Prepared, embeddings: list[Embedding], summary: ChunkRunSummary) -> None:
-    """Cut one document's chunks from its embeddings and write and record it, or record why it failed."""
+def _fail_document(out: _Output, prepared: _Prepared, reason: str, summary: ChunkRunSummary) -> None:
+    """Record that the document failed and why, and count it."""
     key: str = prepared.text_output.key
-    failure: EmbeddingFailure | None = next((e for e in embeddings if isinstance(e, EmbeddingFailure)), None)
-    if failure is not None:
-        logger.warning("could not embed %s: %s", key, failure.reason)
-        summary.failed.append((key, failure.reason))
-        _record_failed(out, prepared, failure.reason)
-        return
+    logger.warning("%s failed: %s", key, reason)
+    summary.failed.append((key, reason))
+    _record_failed(out, prepared, reason)
 
+
+def _finish_document(
+    out: _Output, prepared: _Prepared, embeddings: list[list[float]], summary: ChunkRunSummary
+) -> None:
+    """Cut one document's chunks from its embeddings and write and record it, or record why it failed."""
     nodes: list[TextNode] = build_chunks(prepared.text_output, replay(prepared.split, embeddings, out.config))
     if not nodes:
-        logger.warning("no chunks for %s", key)
-        summary.failed.append((key, "no chunks"))
-        _record_failed(out, prepared, "no chunks")
+        _fail_document(out, prepared, "no chunks", summary)
         return
 
     _write_and_record(out, prepared.text_output, nodes)
@@ -240,8 +241,8 @@ def run_chunk_stage(
         ledger: This stage's ledger for the run (see `open_ledger`).
         writer: Where outputs go. It is given `{source}/{document key}.json`.
         output_root: Prefix of the output location recorded in the ledger.
-        embed: Gives one embedding per text, in order: a vector, or an `EmbeddingFailure` for a
-            text the model rejects. Anything else it raises stops the run.
+        embed: Gives one vector per text, in order. Raises `DocumentEmbeddingError` for a text the
+            model rejects, which fails that document; anything else it raises stops the run.
         config: The chunking settings.
         embeddings_model: The model `embed` uses, recorded in the output's fingerprint.
         code_version: The version of this code, recorded with each output and record.
@@ -269,5 +270,10 @@ def run_chunk_stage(
     out = _Output(source, ledger, writer, output_root, config, config.fingerprint(embeddings_model), code_version)
 
     for prepared in _read_pending(todo, with_output, read_output, options, summary, config):
-        _finish_document(out, prepared, _embed_document(prepared, embed, summary), summary)
+        try:
+            embeddings: list[list[float]] = _embed_document(prepared, embed, summary)
+        except DocumentEmbeddingError as error:
+            _fail_document(out, prepared, str(error), summary)
+            continue
+        _finish_document(out, prepared, embeddings, summary)
     return summary
