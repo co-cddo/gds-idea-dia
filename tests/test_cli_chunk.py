@@ -341,7 +341,7 @@ def test_estimate_needs_no_limit_calls_nothing_and_writes_nothing(local_text, ch
     assert "Estimate only" in out
     assert re.search(r"documents:\s+2", out)
     assert re.search(r"sentence windows to embed:\s+24", out)
-    assert re.search(r"cost \(about, USD\):\s+\$0\.000\d", out)
+    assert re.search(r"cost \(about\):\s+£0\.000\d", out)
     assert re.search(r"time \(about\):\s+1 seconds", out)
     assert "Rough figures" in out
 
@@ -382,8 +382,8 @@ def test_estimated_time_reads_in_the_right_unit(seconds, expected):
     assert _format_duration(seconds) == expected
 
 
-@pytest.mark.parametrize(("dollars", "expected"), [(0.0013, "$0.0013"), (25.4, "$25.40")])
-def test_estimated_cost_keeps_decimals_for_small_amounts(dollars, expected):
+@pytest.mark.parametrize(("pounds", "expected"), [(0.0013, "£0.0013"), (25.4, "£25.40")])
+def test_estimated_cost_keeps_decimals_for_small_amounts(pounds, expected):
     from dia.cli import _format_cost
 
-    assert _format_cost(dollars) == expected
+    assert _format_cost(pounds) == expected

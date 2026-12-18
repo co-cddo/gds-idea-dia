@@ -106,7 +106,7 @@ replaces. Each ends with a real run, whose numbers go in the handover.
    model only (`MAX_EMBED_CHARS`), so those documents no longer fail. `--departments` (same
    matching as the text stage). `--estimate` (local only): the documents, windows, characters,
    and rough tokens, cost and time, with no model call. The cost and time are rough: 4
-   characters a token, Titan's on-demand price (about $0.00002 per 1,000 tokens), and 30
+   characters a token, Titan's on-demand price (about $0.00002 per 1,000 tokens, shown in pounds at a fixed 0.79 to the dollar), and 30
    windows a second (measured in #52).
    *Check:* `--estimate` for all of prod (about 11,600 documents), then compare it with a
    real run's numbers.

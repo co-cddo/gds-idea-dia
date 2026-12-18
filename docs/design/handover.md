@@ -307,8 +307,8 @@ first-build text pipeline. The chunk stage's slices 1, 2 and 4 are draft PRs, st
   - **Slice 4, cost and scale (built and tested with fakes; not run against real data).**
     - `--estimate` (local only; no `--limit` needed): `estimate_chunk_run` in `dia.pipeline.chunk_stage` reads the
       pending text outputs, builds the windows, and counts documents, windows and characters, with no model call
-      and no writes. `ChunkEstimate` turns that into rough tokens (4 characters a token), cost (Titan v2 on
-      demand, $0.00002 per 1,000 tokens, from #48) and time (30 windows a second, from #52). **All three are
+      and no writes. `ChunkEstimate` turns that into rough tokens (4 characters a token), cost in pounds (Titan v2 on
+      demand, $0.00002 per 1,000 tokens from #48, converted at a fixed 0.79 pounds to the dollar, which will drift) and time (30 windows a second, from #52). **All three are
       rough constants in `dia.chunking.embedder`, not measurements from this code; check them against the first
       real run.**
     - A window over `MAX_EMBED_CHARS` (20,000 characters) is cut for the model only, in

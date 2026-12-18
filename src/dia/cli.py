@@ -955,9 +955,9 @@ def _run_chunk_here(
     _print_chunk_summary(summary)
 
 
-def _format_cost(dollars: float) -> str:
-    """US dollars (AWS bills in USD), with enough decimals that a small run does not show as $0.00."""
-    return f"${dollars:,.2f}" if dollars >= 1 else f"${dollars:,.4f}"
+def _format_cost(pounds: float) -> str:
+    """Pounds, with enough decimals that a small run does not show as £0.00."""
+    return f"£{pounds:,.2f}" if pounds >= 1 else f"£{pounds:,.4f}"
 
 
 def _format_duration(seconds: float) -> str:
@@ -979,7 +979,7 @@ def _print_chunk_estimate(estimate: ChunkEstimate) -> None:
         ("sentence windows to embed", f"{estimate.windows:,}"),
         ("characters sent", f"{estimate.characters:,}"),
         ("tokens (about)", f"{estimate.tokens:,}"),
-        ("cost (about, USD)", _format_cost(estimate.cost_usd)),
+        ("cost (about)", _format_cost(estimate.cost_gbp)),
         ("time (about)", _format_duration(estimate.seconds)),
     ):
         typer.echo(_format_summary_line(label, value))

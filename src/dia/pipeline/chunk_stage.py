@@ -27,7 +27,8 @@ from llama_index.core.schema import TextNode
 
 from dia.chunking.embedder import (
     CHARS_PER_TOKEN,
-    PRICE_PER_1000_TOKENS,
+    GBP_PER_USD,
+    PRICE_PER_1000_TOKENS_USD,
     WINDOWS_PER_SECOND,
     DocumentEmbeddingError,
     embedding_input,
@@ -332,9 +333,9 @@ class ChunkEstimate:
         return self.characters // CHARS_PER_TOKEN
 
     @property
-    def cost_usd(self) -> float:
-        """Rough: tokens at the model's on-demand price."""
-        return self.tokens / 1000 * PRICE_PER_1000_TOKENS
+    def cost_gbp(self) -> float:
+        """Rough: tokens at the model's on-demand price (in US dollars), converted at a fixed rate."""
+        return self.tokens / 1000 * PRICE_PER_1000_TOKENS_USD * GBP_PER_USD
 
     @property
     def seconds(self) -> float:

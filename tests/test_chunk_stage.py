@@ -527,5 +527,5 @@ class TestEstimate:
         estimate = ChunkEstimate(ChunkRunSummary(), windows=3000, characters=4_000_000)
 
         assert estimate.tokens == 1_000_000
-        assert estimate.cost_usd == pytest.approx(0.02)
+        assert estimate.cost_gbp == pytest.approx(0.02 * 0.79)
         assert estimate.seconds == pytest.approx(100)
