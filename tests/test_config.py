@@ -131,3 +131,28 @@ class TestChunkingFingerprint:
 
     def test_the_embeddings_model_changes_the_fingerprint(self):
         assert ChunkingConfig().fingerprint(self.MODEL) != ChunkingConfig().fingerprint("cohere.embed-v4:0")
+
+
+class TestExtractionFingerprint:
+    PROMPT = "Extract propositions from {text}"
+
+    def test_same_settings_give_the_same_fingerprint(self):
+        assert ExtractionConfig().fingerprint(self.PROMPT) == ExtractionConfig().fingerprint(self.PROMPT)
+        assert len(ExtractionConfig().fingerprint(self.PROMPT)) == 8
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"extraction_model": "anthropic.claude-sonnet-4-5-20250929-v1:0"},
+            {"temperature": 0.5},
+            {"max_tokens": 1000},
+        ],
+    )
+    def test_any_model_setting_changes_the_fingerprint(self, change):
+        assert ExtractionConfig(**change).fingerprint(self.PROMPT) != ExtractionConfig().fingerprint(self.PROMPT)
+
+    def test_the_prompt_changes_the_fingerprint(self):
+        assert ExtractionConfig().fingerprint(self.PROMPT) != ExtractionConfig().fingerprint(self.PROMPT + " now")
+
+    def test_a_setting_that_does_not_change_the_answer_does_not_change_the_fingerprint(self):
+        assert ExtractionConfig(read_timeout=30).fingerprint(self.PROMPT) == ExtractionConfig().fingerprint(self.PROMPT)

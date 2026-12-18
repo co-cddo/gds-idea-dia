@@ -67,3 +67,15 @@ class ExtractionConfig(BaseModel, frozen=True):
     temperature: float | None = Field(default=0.0, ge=0.0, le=1.0)
     read_timeout: int = Field(default=600, gt=0)
     enable_cache: bool = True
+
+    def fingerprint(self, prompt_template: str) -> str:
+        """A short, stable hash of everything that decides what the model is asked and how it answers.
+
+        Args:
+            prompt_template: The prompt the stage sends.
+
+        Returns:
+            Eight hex characters. The same model, sampling settings and prompt always give the same value.
+        """
+        canonical = f"{self.extraction_model}|{self.temperature}|{self.max_tokens}|{prompt_template}"
+        return hashlib.sha256(canonical.encode()).hexdigest()[:8]

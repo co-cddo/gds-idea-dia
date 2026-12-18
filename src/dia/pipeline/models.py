@@ -46,3 +46,22 @@ class ChunkOutput:
     code_version: str
     chunked_at: str
     chunks: list[dict]
+
+
+@dataclass(frozen=True)
+class PropositionsOutput:
+    """The JSON document written by the propositions stage for each document.
+
+    Written to `{source_name}/{key}.json` via an OutputWriter. `chunks` are the chunk stage's
+    `TextNode.to_dict()` payloads, each with its propositions (a list of text) under
+    `metadata["aws::graph::propositions"]`, which is where the topics stage reads them.
+    `fingerprint` is `ExtractionConfig.fingerprint` of the model, settings and prompt that made them.
+    """
+
+    key: str
+    source_name: str
+    version: str
+    fingerprint: str
+    code_version: str
+    proposed_at: str
+    chunks: list[dict]
