@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from dia.pipeline.chunk_stage import ChunkEstimate, ChunkRunSummary
     from dia.pipeline.propositions_stage import PropositionsEstimate, PropositionsRunSummary
     from dia.pipeline.text_stage import TextRunSummary
+    from dia.pipeline.topics_stage import TopicsEstimate, TopicsRunSummary
     from dia.pipeline_ledger import LedgerRecord, PipelineLedger
     from dia.sources.models import ResolvedLocation
     from dia.sources.sidecar_plan import SidecarPlan
@@ -1033,6 +1034,7 @@ def _print_chunk_summary(summary: ChunkRunSummary) -> None:
 
 LOCAL_CHUNK_OUTPUT = "output/chunks"
 LOCAL_PROPOSITIONS_OUTPUT = "output/propositions"
+LOCAL_TOPICS_OUTPUT = "output/topics"
 
 
 @pipeline_app.command("propositions")
@@ -1245,6 +1247,226 @@ def _print_propositions_summary(summary: PropositionsRunSummary) -> None:
     if summary.chunk_missing:
         typer.echo("\nChunk output missing or at another version (run `dia pipeline chunk` again):")
         for key in summary.chunk_missing[:10]:
+            typer.echo(f"  {key}")
+
+
+@pipeline_app.command("topics")
+def topics(
+    limit: Annotated[
+        int | None,
+        typer.Option(
+            "--limit",
+            min=1,
+            help="Ask about at most N documents, the newest first. Required unless --estimate: "
+            "each chunk is one call to the model.",
+        ),
+    ] = None,
+    departments: Annotated[
+        str | None,
+        typer.Option("--departments", help='Only these departments, comma-separated, ALBs included: "A,B".'),
+    ] = None,
+    estimate: Annotated[
+        bool,
+        typer.Option(
+            "--estimate",
+            help="Say how many chunks, tokens and roughly what cost a run would take, without calling the model "
+            "or writing anything. Needs no --limit.",
+        ),
+    ] = False,
+    input_from: Annotated[
+        UpstreamInput,
+        typer.Option(
+            "--input",
+            help="Where the propositions come from: 's3' (the real propositions records and outputs, read only) "
+            "or 'local' (what a local `dia pipeline propositions` run left in ./output/).",
+        ),
+    ] = UpstreamInput.S3,
+    ignore_ledger: Annotated[
+        bool,
+        typer.Option("--ignore-ledger", help="Start from an empty ledger, so every document is to do."),
+    ] = False,
+    retry_failed: Annotated[
+        bool, typer.Option("--retry-failed", help="Do documents that failed at their current version again.")
+    ] = False,
+) -> None:
+    """Ask the model for the topics, entities and facts of each chunk, as the fourth graph stage.
+
+    Runs on this machine with on-demand Bedrock calls, writes only to ./output/topics/, and works on a copy of
+    the ledger. The model is billed by the call: answers are kept in ./cache/llm/, so asking again about the
+    same chunk is free. Remote runs are not available yet.
+    """
+    from dia.preflight import running_in_ecs_task
+
+    if running_in_ecs_task():
+        raise typer.BadParameter("this stage cannot run in a task yet.", param_hint="topics")
+    if limit is None and not estimate:
+        raise typer.BadParameter("a run needs a limit: each chunk is a call to the model.", param_hint="--limit")
+    _run_topics_here(limit, _split_departments(departments), estimate, input_from, ignore_ledger, retry_failed)
+
+
+def _run_topics_here(
+    limit: int | None,
+    departments: list[str] | None,
+    estimate: bool,
+    input_from: UpstreamInput,
+    ignore_ledger: bool,
+    retry_failed: bool,
+) -> None:
+    """Run the topics stage on this machine: a copy of the ledger, outputs under ./output/. With `estimate`
+    it only counts what a run would send."""
+    import boto3
+    from botocore.exceptions import BotoCoreError, ClientError
+    from graphrag_toolkit.lexical_graph.errors import ModelError
+
+    from dia import __version__
+    from dia.cli_helpers import detect_environment
+    from dia.config import ExtractionConfig
+    from dia.extraction.llm import build_llm, llm_client_config
+    from dia.extraction.topics import Topicer
+    from dia.naming import REGION, Bucket, Names
+    from dia.pipeline.output_reader import read_propositions_output
+    from dia.pipeline.run_options import RunOptions
+    from dia.pipeline.topics_stage import estimate_topics_run, run_topics_stage
+    from dia.pipeline_ledger import LOCAL_LEDGER_DIRECTORY, DynamoLedger, LocalLedger, open_ledger
+    from dia.sources.definitions import SOURCES
+    from dia.sources.gats_sidecars import SOURCE_NAME
+    from dia.writers import LocalOutputWriter
+
+    name_of: Names = Names(detect_environment())
+    config = ExtractionConfig()
+    classifications: list[str] = SOURCES[SOURCE_NAME].document_type.entity_classifications
+    propositions_where = (
+        f"s3://{name_of(Bucket.GRAPH_RAW)}/" if input_from is UpstreamInput.S3 else f"{LOCAL_PROPOSITIONS_OUTPUT}/"
+    )
+    typer.echo(f"Propositions: {propositions_where}{SOURCE_NAME}/")
+    typer.echo("Ledger:       a copy in ./output/ledger/" + (" (empty)" if ignore_ledger else ""))
+    if estimate:
+        typer.echo("Estimate only: the model is not called and nothing is written.")
+    else:
+        typer.echo(f"Output:       {LOCAL_TOPICS_OUTPUT}/{SOURCE_NAME}/")
+        typer.echo(f"Model:        {config.extraction_model} (on-demand calls, answers cached in ./cache/llm/)")
+
+    options = RunOptions(
+        limit=limit, retry_failed=retry_failed, departments=tuple(departments) if departments else None
+    )
+    try:
+        s3 = boto3.client("s3", region_name=REGION)
+        extract: Topicer | None = None
+        if not estimate:
+            extract = Topicer(
+                build_llm(
+                    config,
+                    boto3.client("bedrock-runtime", region_name=config.region, config=llm_client_config(config)),
+                ),
+                config,
+                classifications,
+            )
+        propositions_records: list[LedgerRecord]
+        if input_from is UpstreamInput.S3:
+            propositions_records = DynamoLedger.from_names(name_of).records(SOURCE_NAME, Stage.PROPOSITIONS)
+        else:
+            propositions_records = LocalLedger(LOCAL_LEDGER_DIRECTORY).records(SOURCE_NAME, Stage.PROPOSITIONS)
+        ledger: PipelineLedger = open_ledger(
+            SOURCE_NAME, Stage.TOPICS, names=name_of, remote=False, ignore_ledger=ignore_ledger
+        )
+    except (ClientError, BotoCoreError) as e:
+        typer.echo(f"Error: could not start the run: {e}")
+        raise typer.Exit(code=1) from None
+
+    if estimate:
+        try:
+            _print_topics_estimate(
+                estimate_topics_run(
+                    source=SOURCE_NAME,
+                    propositions_records=propositions_records,
+                    ledger=ledger,
+                    entity_classifications=classifications,
+                    read_output=lambda location: read_propositions_output(location, s3),
+                    options=options,
+                )
+            )
+        except (ClientError, BotoCoreError, OSError) as e:
+            typer.echo(f"Error: {e}")
+            raise typer.Exit(code=1) from None
+        return
+
+    try:
+        summary: TopicsRunSummary = run_topics_stage(
+            source=SOURCE_NAME,
+            propositions_records=propositions_records,
+            ledger=ledger,
+            writer=LocalOutputWriter(LOCAL_TOPICS_OUTPUT),
+            output_root=LOCAL_TOPICS_OUTPUT,
+            extract=extract,
+            fingerprint=extract.fingerprint,
+            code_version=__version__,
+            read_output=lambda location: read_propositions_output(location, s3),
+            options=options,
+        )
+    except (ClientError, BotoCoreError, OSError, ModelError) as e:
+        typer.echo(f"Error: {e}")
+        typer.echo("The run stopped. Documents recorded before the error stay recorded.")
+        raise typer.Exit(code=1) from None
+
+    typer.echo("")
+    _print_topics_summary(summary)
+
+
+def _print_topics_estimate(estimate: TopicsEstimate) -> None:
+    """Print what a run would send to the model, and what it would roughly cost."""
+    summary = estimate.summary
+    typer.echo("")
+    typer.echo("Would ask about")
+    for label, value in (
+        ("documents", summary.attempted),
+        ("chunks (one model call each)", f"{estimate.chunks:,}"),
+        ("input tokens (about)", f"{estimate.input_tokens:,}"),
+        ("output tokens (guess)", f"{estimate.output_tokens:,}"),
+        ("cost (about)", _format_cost(estimate.cost_gbp)),
+    ):
+        typer.echo(_format_summary_line(label, value))
+    typer.echo("\nLeft out")
+    for label, value in (
+        ("already done", summary.already_done),
+        ("no propositions output", summary.no_propositions_output),
+        ("other departments", summary.other_department),
+        ("propositions output missing", len(summary.propositions_missing)),
+    ):
+        typer.echo(_format_summary_line(label, value))
+    typer.echo(
+        "\nRough figures: about 4 characters a token, Sonnet's on-demand list price, and an output a guessed "
+        "share of the input. The prompt is long and is sent with every chunk. Chunks already in ./cache/llm/ "
+        "would cost nothing. A real run gives the true numbers."
+    )
+
+
+def _print_topics_summary(summary: TopicsRunSummary) -> None:
+    """Print what a topics run did."""
+    typer.echo("Documents")
+    for label, value in (
+        ("done by the propositions stage", summary.propositions_done),
+        ("no propositions output", summary.no_propositions_output),
+        ("already done", summary.already_done),
+        ("other departments", summary.other_department),
+    ):
+        typer.echo(_format_summary_line(label, value))
+    typer.echo("\nThis run")
+    for label, value in (
+        ("attempted", summary.attempted),
+        ("done", summary.done),
+        ("failed", len(summary.failed)),
+        ("propositions output missing", len(summary.propositions_missing)),
+        ("chunks sent to the model", summary.chunks),
+        ("topics written", summary.topics),
+    ):
+        typer.echo(_format_summary_line(label, value))
+    if summary.failed:
+        typer.echo("\nFailed (skipped until the document changes or --retry-failed):")
+        for key, reason in summary.failed[:10]:
+            typer.echo(f"  {key}: {reason}")
+    if summary.propositions_missing:
+        typer.echo("\nPropositions output missing or at another version (run `dia pipeline propositions` again):")
+        for key in summary.propositions_missing[:10]:
             typer.echo(f"  {key}")
 
 
