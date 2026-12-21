@@ -12,7 +12,6 @@ the run.
 
 from collections.abc import Sequence
 
-from botocore.exceptions import ClientError
 from graphrag_toolkit.lexical_graph.errors import ModelError
 from graphrag_toolkit.lexical_graph.indexing.constants import PROPOSITIONS_KEY
 from graphrag_toolkit.lexical_graph.indexing.extract import LLMPropositionExtractor
@@ -22,6 +21,7 @@ from llama_index.core.llms import LLM
 from llama_index.core.schema import TextNode
 
 from dia.config import ExtractionConfig
+from dia.extraction.errors import rejected_as_invalid
 
 PROMPT_TEMPLATE = EXTRACT_PROPOSITIONS_PROMPT
 """The prompt sent for each chunk. It has `{text}` and `{source_info}`. `ExtractionConfig.fingerprint` hashes it."""
@@ -30,27 +30,9 @@ PROPOSITIONS_METADATA_KEY = PROPOSITIONS_KEY
 """Where a chunk's propositions are kept in its metadata: the key the topics stage and the toolkit read."""
 
 
-# For `--estimate`, all rough and none measured on this code. Characters per token and the exchange rate are
-# shared with the chunk estimate. The prices are Claude Sonnet on demand, from the published list price (check
-# them against the Bedrock pricing page). The output share is a guess: the answer is a title and a list of short
-# statements, so it is shorter than the chunk, but nobody has measured by how much. The first real run replaces it.
-INPUT_PRICE_PER_1000_TOKENS_USD = 0.003
-OUTPUT_PRICE_PER_1000_TOKENS_USD = 0.015
 OUTPUT_TOKENS_PER_INPUT_TOKEN = 0.3
-
-
-class DocumentExtractionError(Exception):
-    """The model rejects a chunk's text as invalid, for example because it is over the input limit."""
-
-
-def _client_error(error: BaseException) -> ClientError | None:
-    """The Bedrock error behind `error`, if any. The toolkit wraps what the model raises in a `ModelError`."""
-    cause: BaseException | None = error
-    while cause is not None:
-        if isinstance(cause, ClientError):
-            return cause
-        cause = cause.__cause__
-    return None
+"""For `--estimate`: a guess. The answer is a title and a list of short statements, so it is shorter than the
+chunk, but nobody has measured by how much. The first real run replaces it."""
 
 
 class Proposer:
@@ -89,9 +71,9 @@ class Proposer:
         try:
             results = self._extractor.extract(list(nodes))
         except ModelError as error:
-            behind = _client_error(error)
-            if behind is not None and behind.response.get("Error", {}).get("Code") == "ValidationException":
-                raise DocumentExtractionError(behind.response["Error"].get("Message", "invalid input")) from error
+            rejected = rejected_as_invalid(error)
+            if rejected is not None:
+                raise rejected from error
             raise
         if len(results) != len(nodes):
             raise RuntimeError(f"the extractor gave {len(results)} results for {len(nodes)} chunks")

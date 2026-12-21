@@ -25,15 +25,9 @@ from datetime import UTC, datetime
 
 from llama_index.core.schema import TextNode
 
-from dia.chunking.embedder import CHARS_PER_TOKEN, GBP_PER_USD
-from dia.extraction.propositions import (
-    INPUT_PRICE_PER_1000_TOKENS_USD,
-    OUTPUT_PRICE_PER_1000_TOKENS_USD,
-    OUTPUT_TOKENS_PER_INPUT_TOKEN,
-    PROMPT_TEMPLATE,
-    PROPOSITIONS_METADATA_KEY,
-    DocumentExtractionError,
-)
+from dia.extraction import pricing
+from dia.extraction.errors import DocumentExtractionError
+from dia.extraction.propositions import OUTPUT_TOKENS_PER_INPUT_TOKEN, PROMPT_TEMPLATE, PROPOSITIONS_METADATA_KEY
 from dia.pipeline.models import ChunkOutput, PropositionsOutput
 from dia.pipeline.output_reader import OutputMissingError, read_chunk_output
 from dia.pipeline.run_options import RunOptions
@@ -280,8 +274,8 @@ class PropositionsEstimate:
 
     @property
     def input_tokens(self) -> int:
-        """Rough: characters over `CHARS_PER_TOKEN`."""
-        return self.characters // CHARS_PER_TOKEN
+        """Rough: characters over the usual characters per token."""
+        return pricing.input_tokens(self.characters)
 
     @property
     def output_tokens(self) -> int:
@@ -290,12 +284,8 @@ class PropositionsEstimate:
 
     @property
     def cost_gbp(self) -> float:
-        """Rough: input and output tokens at the model's on-demand prices (in US dollars), converted at a fixed rate."""
-        dollars = (
-            self.input_tokens / 1000 * INPUT_PRICE_PER_1000_TOKENS_USD
-            + self.output_tokens / 1000 * OUTPUT_PRICE_PER_1000_TOKENS_USD
-        )
-        return dollars * GBP_PER_USD
+        """Rough: input and output tokens at the model's on-demand prices, in pounds."""
+        return pricing.cost_gbp(self.input_tokens, self.output_tokens)
 
 
 def estimate_propositions_run(

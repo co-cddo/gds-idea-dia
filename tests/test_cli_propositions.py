@@ -12,7 +12,8 @@ from graphrag_toolkit.lexical_graph.errors import ModelError
 from typer.testing import CliRunner
 
 from dia.cli import app
-from dia.extraction.propositions import PROPOSITIONS_METADATA_KEY, DocumentExtractionError
+from dia.extraction.errors import DocumentExtractionError
+from dia.extraction.propositions import PROPOSITIONS_METADATA_KEY
 from dia.pipeline.models import ChunkOutput
 from dia.pipeline_ledger import LedgerRecord, LocalLedger, Stage, Status
 

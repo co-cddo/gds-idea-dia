@@ -2,14 +2,9 @@
 
 import pytest
 
-from dia.chunking.embedder import GBP_PER_USD
-from dia.extraction.propositions import (
-    INPUT_PRICE_PER_1000_TOKENS_USD,
-    OUTPUT_PRICE_PER_1000_TOKENS_USD,
-    PROMPT_TEMPLATE,
-    PROPOSITIONS_METADATA_KEY,
-    DocumentExtractionError,
-)
+from dia.extraction import pricing
+from dia.extraction.errors import DocumentExtractionError
+from dia.extraction.propositions import PROMPT_TEMPLATE, PROPOSITIONS_METADATA_KEY
 from dia.pipeline.models import ChunkOutput
 from dia.pipeline.output_reader import OutputMissingError
 from dia.pipeline.propositions_stage import (
@@ -381,5 +376,4 @@ class TestEstimate:
 
         assert estimate.input_tokens == 1_000_000
         assert estimate.output_tokens == 300_000
-        dollars = 1000 * INPUT_PRICE_PER_1000_TOKENS_USD + 300 * OUTPUT_PRICE_PER_1000_TOKENS_USD
-        assert estimate.cost_gbp == pytest.approx(dollars * GBP_PER_USD)
+        assert estimate.cost_gbp == pytest.approx(pricing.cost_gbp(1_000_000, 300_000))

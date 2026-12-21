@@ -9,7 +9,8 @@ from pydantic import PrivateAttr
 
 from dia.chunking.nodes import build_chunks
 from dia.config import ExtractionConfig
-from dia.extraction.propositions import DocumentExtractionError, Proposer
+from dia.extraction.errors import DocumentExtractionError
+from dia.extraction.propositions import Proposer
 from dia.pipeline.models import TextExtractionOutput
 
 
