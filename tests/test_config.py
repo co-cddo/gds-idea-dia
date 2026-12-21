@@ -156,3 +156,11 @@ class TestExtractionFingerprint:
 
     def test_a_setting_that_does_not_change_the_answer_does_not_change_the_fingerprint(self):
         assert ExtractionConfig(read_timeout=30).fingerprint(self.PROMPT) == ExtractionConfig().fingerprint(self.PROMPT)
+
+    def test_extra_prompt_inputs_change_the_fingerprint(self):
+        assert ExtractionConfig().fingerprint(self.PROMPT, "A", "B") != ExtractionConfig().fingerprint(self.PROMPT)
+
+    def test_the_order_of_prompt_inputs_changes_the_fingerprint(self):
+        assert ExtractionConfig().fingerprint(self.PROMPT, "A", "B") != ExtractionConfig().fingerprint(
+            self.PROMPT, "B", "A"
+        )

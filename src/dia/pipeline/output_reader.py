@@ -11,7 +11,7 @@ from typing import Any
 
 from botocore.exceptions import ClientError
 
-from dia.pipeline.models import ChunkOutput, TextExtractionOutput
+from dia.pipeline.models import ChunkOutput, PropositionsOutput, TextExtractionOutput
 
 _MISSING_KEY_CODES = {"NoSuchKey", "404"}
 
@@ -65,3 +65,8 @@ def read_text_output(location: str, s3_client: Any = None) -> TextExtractionOutp
 def read_chunk_output(location: str, s3_client: Any = None) -> ChunkOutput:
     """Read one chunk stage output. Arguments and errors are as for `read_output_json`."""
     return ChunkOutput(**read_output_json(location, s3_client))
+
+
+def read_propositions_output(location: str, s3_client: Any = None) -> PropositionsOutput:
+    """Read one propositions stage output. Arguments and errors are as for `read_output_json`."""
+    return PropositionsOutput(**read_output_json(location, s3_client))

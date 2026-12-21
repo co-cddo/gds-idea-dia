@@ -8,8 +8,14 @@ import pytest
 from botocore.exceptions import ClientError
 from moto import mock_aws
 
-from dia.pipeline.models import ChunkOutput, TextExtractionOutput
-from dia.pipeline.output_reader import OutputMissingError, read_chunk_output, read_output_json, read_text_output
+from dia.pipeline.models import ChunkOutput, PropositionsOutput, TextExtractionOutput
+from dia.pipeline.output_reader import (
+    OutputMissingError,
+    read_chunk_output,
+    read_output_json,
+    read_propositions_output,
+    read_text_output,
+)
 
 TEXT = TextExtractionOutput(
     key="files/a.pdf",
@@ -30,6 +36,15 @@ CHUNKS = ChunkOutput(
     code_version="chunk-1",
     chunked_at="2026-12-16T10:00:00+00:00",
     chunks=[{"id_": "aws::1:2:3", "text": "Hello."}],
+)
+PROPOSITIONS = PropositionsOutput(
+    key="files/a.pdf",
+    source_name="src",
+    version="2026-11-24T10:15:00Z",
+    fingerprint="1a2b3c4d",
+    code_version="prop-1",
+    proposed_at="2026-12-18T10:00:00+00:00",
+    chunks=[{"id_": "aws::1:2:3", "metadata": {"aws::graph::propositions": ["Hello."]}}],
 )
 
 
@@ -87,3 +102,9 @@ class TestStageReaders:
         s3.put_object(Bucket="out", Key="src/files/a.pdf.json", Body=json.dumps(asdict(CHUNKS)))
 
         assert read_chunk_output("s3://out/src/files/a.pdf.json", s3) == CHUNKS
+
+    def test_reads_a_propositions_output(self, tmp_path):
+        path = tmp_path / "a.json"
+        path.write_text(json.dumps(asdict(PROPOSITIONS)))
+
+        assert read_propositions_output(str(path)) == PROPOSITIONS

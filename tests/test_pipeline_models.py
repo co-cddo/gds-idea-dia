@@ -118,3 +118,21 @@ def test_propositions_output_is_a_frozen_plain_record():
     assert asdict(output)["chunks"][0]["metadata"] == {"aws::graph::propositions": ["Hello."]}
     with pytest.raises(AttributeError):
         output.fingerprint = "other"
+
+
+def test_topics_output_is_a_frozen_plain_record():
+    from dia.pipeline.models import TopicsOutput
+
+    output = TopicsOutput(
+        key="files/a.pdf",
+        source_name="source",
+        version="v1",
+        fingerprint="1a2b3c4d",
+        code_version="0.1.18",
+        topics_extracted_at="2026-12-18T10:00:00+00:00",
+        chunks=[{"id_": "aws::1:2:3", "metadata": {"aws::graph::topics": {"topics": []}}}],
+    )
+
+    assert asdict(output)["chunks"][0]["metadata"] == {"aws::graph::topics": {"topics": []}}
+    with pytest.raises(AttributeError):
+        output.fingerprint = "other"
