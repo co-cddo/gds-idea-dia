@@ -20,6 +20,7 @@ from dia.writers import InMemoryWriter
 SOURCE = "gats_business_cases"
 OLD, NEW = "2026-11-01T10:00:00Z", "2026-11-24T10:15:00Z"
 FINGERPRINT = "1a2b3c4d"
+MODEL = "eu.anthropic.claude-sonnet-4-6"
 
 
 def _chunk_output(key: str, version: str = NEW, department: str = "HMRC", texts=("One.", "Two.")) -> ChunkOutput:
@@ -330,6 +331,7 @@ class TestEstimate:
     def _estimate(self, world, ledger, **options):
         return estimate_propositions_run(
             source=SOURCE,
+            model=MODEL,
             chunk_records=world.records,
             ledger=ledger,
             read_output=world.read,
@@ -372,8 +374,8 @@ class TestEstimate:
         assert (summary.already_done, summary.attempted, summary.other_department) == (1, 1, 1)
 
     def test_tokens_and_cost_are_rough_figures_from_the_counts(self):
-        estimate = PropositionsEstimate(PropositionsRunSummary(), chunks=10, characters=4_000_000)
+        estimate = PropositionsEstimate(PropositionsRunSummary(), chunks=10, characters=4_000_000, model=MODEL)
 
         assert estimate.input_tokens == 1_000_000
         assert estimate.output_tokens == 300_000
-        assert estimate.cost_gbp == pytest.approx(pricing.cost_gbp(1_000_000, 300_000))
+        assert estimate.cost_gbp == pytest.approx(pricing.cost_gbp(MODEL, 1_000_000, 300_000))

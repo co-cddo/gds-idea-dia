@@ -266,11 +266,13 @@ class PropositionsEstimate:
         summary: The documents found and left out, as in a run (`attempted` is how many would be asked about).
         chunks: Chunks that would be sent, one model call each.
         characters: Characters that would be sent: each chunk's text plus the prompt around it.
+        model: The model the run would call, which sets the price.
     """
 
     summary: PropositionsRunSummary
     chunks: int
     characters: int
+    model: str
 
     @property
     def input_tokens(self) -> int:
@@ -285,12 +287,13 @@ class PropositionsEstimate:
     @property
     def cost_gbp(self) -> float:
         """Rough: input and output tokens at the model's on-demand prices, in pounds."""
-        return pricing.cost_gbp(self.input_tokens, self.output_tokens)
+        return pricing.cost_gbp(self.model, self.input_tokens, self.output_tokens)
 
 
 def estimate_propositions_run(
     *,
     source: str,
+    model: str,
     chunk_records: Iterable[LedgerRecord],
     ledger: PipelineLedger,
     read_output: ChunkReader = read_chunk_output,
@@ -301,6 +304,9 @@ def estimate_propositions_run(
     It reads each pending document's chunk output, so it takes about as long as reading them. It does not know
     which chunks the answer cache already holds, so a repeated run costs less than it says.
 
+    Args:
+        model: The model the run would call, which sets the price.
+
     Returns:
         The chunks and characters the run would send, and the documents found.
     """
@@ -310,4 +316,4 @@ def estimate_propositions_run(
     for chunk_output in _read_pending(todo, with_output, read_output, options, summary):
         chunks += len(chunk_output.chunks)
         characters += sum(len(chunk["text"]) + len(PROMPT_TEMPLATE) for chunk in chunk_output.chunks)
-    return PropositionsEstimate(summary, chunks, characters)
+    return PropositionsEstimate(summary, chunks, characters, model)

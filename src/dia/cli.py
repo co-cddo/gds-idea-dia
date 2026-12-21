@@ -16,7 +16,7 @@ from dia.pipeline_ledger import Stage
 if TYPE_CHECKING:
     from gds_idea_cdk_constructs import DeploymentEnvironment
 
-    from dia.config import ChunkingConfig
+    from dia.config import ChunkingConfig, ExtractionConfig
     from dia.naming import Names
     from dia.pipeline.chunk_stage import ChunkEstimate, ChunkRunSummary
     from dia.pipeline.propositions_stage import PropositionsEstimate, PropositionsRunSummary
@@ -1037,6 +1037,26 @@ LOCAL_PROPOSITIONS_OUTPUT = "output/propositions"
 LOCAL_TOPICS_OUTPUT = "output/topics"
 
 
+def extraction_config(model: str | None) -> ExtractionConfig:
+    """The extraction settings for a run, with the model the user chose, if any.
+
+    Raises:
+        typer.BadParameter: If `model` is not one of the approved models.
+    """
+    from typing import get_args
+
+    from dia.config import ApprovedModel, ExtractionConfig
+
+    if model is None:
+        return ExtractionConfig()
+    approved: tuple[str, ...] = get_args(ApprovedModel)
+    if model not in approved:
+        raise typer.BadParameter(
+            f"{model!r} is not approved. Choose one of: {', '.join(approved)}.", param_hint="--model"
+        )
+    return ExtractionConfig(extraction_model=model)
+
+
 @pipeline_app.command("propositions")
 def propositions(
     limit: Annotated[
@@ -1051,6 +1071,13 @@ def propositions(
     departments: Annotated[
         str | None,
         typer.Option("--departments", help='Only these departments, comma-separated, ALBs included: "A,B".'),
+    ] = None,
+    model: Annotated[
+        str | None,
+        typer.Option(
+            "--model",
+            help="The model to ask. One of the approved models; the default is the extraction config's.",
+        ),
     ] = None,
     estimate: Annotated[
         bool,
@@ -1088,7 +1115,15 @@ def propositions(
         raise typer.BadParameter("this stage cannot run in a task yet.", param_hint="propositions")
     if limit is None and not estimate:
         raise typer.BadParameter("a run needs a limit: each chunk is a call to the model.", param_hint="--limit")
-    _run_propositions_here(limit, _split_departments(departments), estimate, input_from, ignore_ledger, retry_failed)
+    _run_propositions_here(
+        limit,
+        _split_departments(departments),
+        estimate,
+        input_from,
+        ignore_ledger,
+        retry_failed,
+        extraction_config(model),
+    )
 
 
 def _run_propositions_here(
@@ -1098,6 +1133,7 @@ def _run_propositions_here(
     input_from: UpstreamInput,
     ignore_ledger: bool,
     retry_failed: bool,
+    config: ExtractionConfig,
 ) -> None:
     """Run the propositions stage on this machine: a copy of the ledger, outputs under ./output/. With `estimate`
     it only counts what a run would send."""
@@ -1107,7 +1143,6 @@ def _run_propositions_here(
 
     from dia import __version__
     from dia.cli_helpers import detect_environment
-    from dia.config import ExtractionConfig
     from dia.extraction.llm import build_llm, llm_client_config
     from dia.extraction.propositions import Proposer
     from dia.naming import REGION, Bucket, Names
@@ -1119,7 +1154,6 @@ def _run_propositions_here(
     from dia.writers import LocalOutputWriter
 
     name_of: Names = Names(detect_environment())
-    config = ExtractionConfig()
     chunks_where = f"s3://{name_of(Bucket.CHUNKS)}/" if input_from is UpstreamInput.S3 else f"{LOCAL_CHUNK_OUTPUT}/"
     typer.echo(f"Chunks:    {chunks_where}{SOURCE_NAME}/")
     typer.echo("Ledger:    a copy in ./output/ledger/" + (" (empty)" if ignore_ledger else ""))
@@ -1160,6 +1194,7 @@ def _run_propositions_here(
             _print_propositions_estimate(
                 estimate_propositions_run(
                     source=SOURCE_NAME,
+                    model=config.extraction_model,
                     chunk_records=chunk_records,
                     ledger=ledger,
                     read_output=lambda location: read_chunk_output(location, s3),
@@ -1215,7 +1250,7 @@ def _print_propositions_estimate(estimate: PropositionsEstimate) -> None:
     ):
         typer.echo(_format_summary_line(label, value))
     typer.echo(
-        "\nRough figures: about 4 characters a token, Sonnet's on-demand list price, and an output a guessed "
+        "\nRough figures: about 4 characters a token, the model's on-demand list price, and an output a guessed "
         "share of the input. Chunks already in ./cache/llm/ would cost nothing. A real run gives the true numbers."
     )
 
@@ -1265,6 +1300,13 @@ def topics(
         str | None,
         typer.Option("--departments", help='Only these departments, comma-separated, ALBs included: "A,B".'),
     ] = None,
+    model: Annotated[
+        str | None,
+        typer.Option(
+            "--model",
+            help="The model to ask. One of the approved models; the default is the extraction config's.",
+        ),
+    ] = None,
     estimate: Annotated[
         bool,
         typer.Option(
@@ -1301,7 +1343,15 @@ def topics(
         raise typer.BadParameter("this stage cannot run in a task yet.", param_hint="topics")
     if limit is None and not estimate:
         raise typer.BadParameter("a run needs a limit: each chunk is a call to the model.", param_hint="--limit")
-    _run_topics_here(limit, _split_departments(departments), estimate, input_from, ignore_ledger, retry_failed)
+    _run_topics_here(
+        limit,
+        _split_departments(departments),
+        estimate,
+        input_from,
+        ignore_ledger,
+        retry_failed,
+        extraction_config(model),
+    )
 
 
 def _run_topics_here(
@@ -1311,6 +1361,7 @@ def _run_topics_here(
     input_from: UpstreamInput,
     ignore_ledger: bool,
     retry_failed: bool,
+    config: ExtractionConfig,
 ) -> None:
     """Run the topics stage on this machine: a copy of the ledger, outputs under ./output/. With `estimate`
     it only counts what a run would send."""
@@ -1320,7 +1371,6 @@ def _run_topics_here(
 
     from dia import __version__
     from dia.cli_helpers import detect_environment
-    from dia.config import ExtractionConfig
     from dia.extraction.llm import build_llm, llm_client_config
     from dia.extraction.topics import Topicer
     from dia.naming import REGION, Bucket, Names
@@ -1333,7 +1383,6 @@ def _run_topics_here(
     from dia.writers import LocalOutputWriter
 
     name_of: Names = Names(detect_environment())
-    config = ExtractionConfig()
     classifications: list[str] = SOURCES[SOURCE_NAME].document_type.entity_classifications
     propositions_where = (
         f"s3://{name_of(Bucket.GRAPH_RAW)}/" if input_from is UpstreamInput.S3 else f"{LOCAL_PROPOSITIONS_OUTPUT}/"
@@ -1378,6 +1427,7 @@ def _run_topics_here(
             _print_topics_estimate(
                 estimate_topics_run(
                     source=SOURCE_NAME,
+                    model=config.extraction_model,
                     propositions_records=propositions_records,
                     ledger=ledger,
                     entity_classifications=classifications,
@@ -1434,7 +1484,7 @@ def _print_topics_estimate(estimate: TopicsEstimate) -> None:
     ):
         typer.echo(_format_summary_line(label, value))
     typer.echo(
-        "\nRough figures: about 4 characters a token, Sonnet's on-demand list price, and an output a guessed "
+        "\nRough figures: about 4 characters a token, the model's on-demand list price, and an output a guessed "
         "share of the input. The prompt is long and is sent with every chunk. Chunks already in ./cache/llm/ "
         "would cost nothing. A real run gives the true numbers."
     )

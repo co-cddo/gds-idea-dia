@@ -15,7 +15,16 @@ from pydantic import BaseModel, Field
 ApprovedModel = Literal[
     "eu.anthropic.claude-sonnet-4-6",
     "anthropic.claude-sonnet-4-5-20250929-v1:0",
+    "eu.anthropic.claude-opus-5",
 ]
+
+MODELS_WITHOUT_TEMPERATURE: frozenset[str] = frozenset({"eu.anthropic.claude-opus-5"})
+"""Approved models that ignore a temperature: llama_index leaves it out of the request. A test checks this list
+against llama_index, so an upgrade that changes it fails."""
+
+MODELS_THINKING_BY_DEFAULT: frozenset[str] = frozenset({"eu.anthropic.claude-opus-5"})
+"""Approved models that think before answering unless told not to (AWS model card). The thinking is billed as
+output, and extraction needs none, so `dia.extraction.llm.build_llm` turns it off."""
 
 
 class ChunkingConfig(BaseModel, frozen=True):
@@ -68,6 +77,11 @@ class ExtractionConfig(BaseModel, frozen=True):
     read_timeout: int = Field(default=600, gt=0)
     enable_cache: bool = True
 
+    @property
+    def uses_temperature(self) -> bool:
+        """Whether the model takes a temperature. If not, `temperature` has no effect on its answers."""
+        return self.extraction_model not in MODELS_WITHOUT_TEMPERATURE
+
     def fingerprint(self, prompt_template: str, *prompt_inputs: str) -> str:
         """A short, stable hash of everything that decides what the model is asked and how it answers.
 
@@ -78,7 +92,9 @@ class ExtractionConfig(BaseModel, frozen=True):
 
         Returns:
             Eight hex characters. The same model, sampling settings, prompt and inputs always give the same value.
+            A temperature does not count for a model that ignores it.
         """
-        canonical = "|".join([self.extraction_model, str(self.temperature), str(self.max_tokens), prompt_template])
+        temperature = str(self.temperature) if self.uses_temperature else "no temperature"
+        canonical = "|".join([self.extraction_model, temperature, str(self.max_tokens), prompt_template])
         canonical += "".join(f"|{value}" for value in prompt_inputs)
         return hashlib.sha256(canonical.encode()).hexdigest()[:8]

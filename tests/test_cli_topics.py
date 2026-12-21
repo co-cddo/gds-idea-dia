@@ -235,3 +235,29 @@ class TestOptions:
 
     def test_a_departments_value_with_no_name_is_refused(self):
         assert _run("--limit", "1", "--departments", ",").exit_code == 2
+
+
+class TestModel:
+    def test_the_default_model_is_used_when_none_is_given(self, local_propositions, topics_ledger):
+        result = _run("--limit", "1", "--input", "local")
+
+        assert "Model:" in result.output and "eu.anthropic.claude-sonnet-4-6" in result.output
+
+    def test_an_approved_model_can_be_chosen(self, local_propositions, topics_ledger):
+        result = _run("--limit", "1", "--input", "local", "--model", "eu.anthropic.claude-opus-5")
+
+        assert result.exit_code == 0, result.output
+        assert "eu.anthropic.claude-opus-5" in result.output
+
+    def test_the_estimate_is_priced_for_the_chosen_model(self, local_propositions, topics_ledger):
+        sonnet = _run("--estimate", "--input", "local").output
+        opus = _run("--estimate", "--input", "local", "--model", "eu.anthropic.claude-opus-5").output
+
+        cost = lambda out: float(re.search(r"cost \(about\):\s+£([\d.,]+)", _plain(out)).group(1).replace(",", ""))  # noqa: E731
+        assert cost(opus) > cost(sonnet)
+
+    def test_a_model_that_is_not_approved_is_refused(self):
+        result = _run("--limit", "1", "--model", "eu.anthropic.claude-haiku-4-5")
+
+        assert result.exit_code == 2
+        assert "not approved" in _plain(result.output)

@@ -164,3 +164,36 @@ class TestExtractionFingerprint:
         assert ExtractionConfig().fingerprint(self.PROMPT, "A", "B") != ExtractionConfig().fingerprint(
             self.PROMPT, "B", "A"
         )
+
+
+OPUS = "eu.anthropic.claude-opus-5"
+
+
+class TestOpus:
+    def test_opus_5_is_an_approved_model(self):
+        assert ExtractionConfig(extraction_model=OPUS).extraction_model == OPUS
+
+    def test_a_model_that_ignores_temperature_says_so(self):
+        assert not ExtractionConfig(extraction_model=OPUS).uses_temperature
+        assert ExtractionConfig().uses_temperature
+
+    def test_a_temperature_does_not_change_the_fingerprint_of_a_model_that_ignores_it(self):
+        opus = ExtractionConfig(extraction_model=OPUS)
+
+        assert opus.fingerprint("p") == ExtractionConfig(extraction_model=OPUS, temperature=0.7).fingerprint("p")
+
+    def test_the_model_changes_the_fingerprint(self):
+        assert ExtractionConfig(extraction_model=OPUS).fingerprint("p") != ExtractionConfig().fingerprint("p")
+
+    def test_the_list_of_models_without_temperature_matches_llama_index(self):
+        from typing import get_args
+        from unittest.mock import MagicMock
+
+        from llama_index.llms.bedrock_converse import BedrockConverse
+
+        from dia.config import ApprovedModel
+
+        for model in get_args(ApprovedModel):
+            llm = BedrockConverse(model=model, client=MagicMock(), temperature=0.0, max_tokens=10)
+            sent = "temperature" in llm._get_all_kwargs()
+            assert sent == ExtractionConfig(extraction_model=model).uses_temperature, model

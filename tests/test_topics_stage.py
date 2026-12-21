@@ -16,6 +16,7 @@ from dia.writers import InMemoryWriter
 SOURCE = "gats_business_cases"
 OLD, NEW = "2026-11-01T10:00:00Z", "2026-11-24T10:15:00Z"
 FINGERPRINT = "1a2b3c4d"
+MODEL = "eu.anthropic.claude-sonnet-4-6"
 CLASSIFICATIONS = ["Programme", "Spend ID"]
 
 
@@ -347,6 +348,7 @@ class TestEstimate:
     def _estimate(self, world, ledger, classifications=CLASSIFICATIONS, **options):
         return estimate_topics_run(
             source=SOURCE,
+            model=MODEL,
             propositions_records=world.records,
             ledger=ledger,
             entity_classifications=classifications,
@@ -400,8 +402,8 @@ class TestEstimate:
         assert (summary.already_done, summary.attempted, summary.other_department) == (1, 1, 1)
 
     def test_tokens_and_cost_are_rough_figures_from_the_counts(self):
-        estimate = TopicsEstimate(TopicsRunSummary(), chunks=10, characters=4_000_000)
+        estimate = TopicsEstimate(TopicsRunSummary(), chunks=10, characters=4_000_000, model=MODEL)
 
         assert estimate.input_tokens == 1_000_000
         assert estimate.output_tokens == 1_000_000
-        assert estimate.cost_gbp == pytest.approx(pricing.cost_gbp(1_000_000, 1_000_000))
+        assert estimate.cost_gbp == pytest.approx(pricing.cost_gbp(MODEL, 1_000_000, 1_000_000))
