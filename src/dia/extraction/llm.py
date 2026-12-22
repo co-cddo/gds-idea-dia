@@ -44,12 +44,11 @@ def build_llm(config: ExtractionConfig, client: Any) -> BedrockConverse:
         ValueError: If `config.temperature` is None for a model that takes one. Leaving it out would change the
             answers without changing the fingerprint.
     """
-    if config.extraction_model.takes_temperature and config.temperature is None:
-        raise ValueError("ExtractionConfig.temperature must be set to call the model")
+    temperature: float | None = config.request_temperature()
     thinking: ThinkingDict | None = {"type": "disabled"} if config.extraction_model.thinks_by_default else None
     return BedrockConverse(
         model=config.extraction_model,
-        temperature=config.temperature or 0.0,
+        temperature=temperature or 0.0,
         max_tokens=config.max_tokens,
         max_retries=MAX_CALL_ATTEMPTS,
         thinking=thinking,

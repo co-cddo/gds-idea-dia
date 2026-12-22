@@ -88,6 +88,19 @@ class ExtractionConfig(BaseModel, frozen=True):
     read_timeout: int = Field(default=600, gt=0)
     enable_cache: bool = True
 
+    def request_temperature(self) -> float | None:
+        """The temperature to send, or None for a model that ignores it.
+
+        Raises:
+            ValueError: If the model takes a temperature and none is set. Leaving it out would change the answers
+                without changing the fingerprint.
+        """
+        if not self.extraction_model.takes_temperature:
+            return None
+        if self.temperature is None:
+            raise ValueError("ExtractionConfig.temperature must be set to call the model")
+        return self.temperature
+
     def fingerprint(self, prompt_template: str, *prompt_inputs: str) -> str:
         """A short, stable hash of everything that decides what the model is asked and how it answers.
 

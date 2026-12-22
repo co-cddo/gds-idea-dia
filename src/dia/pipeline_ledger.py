@@ -60,10 +60,11 @@ class Stage(StrEnum):
 
 
 class Status(StrEnum):
-    """How a stage ended for a document."""
+    """How a stage ended for a document, or that a batch job is working on it (`SUBMITTED`)."""
 
     DONE = "done"
     FAILED = "failed"
+    SUBMITTED = "submitted"
 
 
 class LedgerError(Exception):
@@ -93,10 +94,12 @@ class LedgerRecord:
         stage: The stage that ran.
         document_key: The document's key in its bucket.
         version: The document's version, from `document_version`.
-        status: Done or failed.
+        status: Done, failed, or submitted to a batch job that has not finished.
         code_version: The version of this code that did the work.
         reason: Why it failed. Set only when it failed.
         output_location: Where the stage wrote its output, such as an S3 URI. Set when it is done.
+        job_arn: The batch job the document was submitted in. Set when it is submitted.
+        manifest_key: The batch job's manifest, which lists the records it holds. Set when it is submitted.
         recorded_at: When the record was made.
     """
 
@@ -108,6 +111,8 @@ class LedgerRecord:
     code_version: str
     reason: str | None = None
     output_location: str | None = None
+    job_arn: str | None = None
+    manifest_key: str | None = None
     recorded_at: dt.datetime = field(default_factory=lambda: dt.datetime.now(dt.UTC))
 
     def __post_init__(self) -> None:
@@ -117,6 +122,12 @@ class LedgerRecord:
             raise ValueError("a failed record needs a reason")
         if self.status is Status.DONE and self.reason:
             raise ValueError("a done record has no reason")
+        if self.status is Status.SUBMITTED and self.reason:
+            raise ValueError("a submitted record has no reason")
+        if self.status is Status.SUBMITTED and not (self.job_arn and self.manifest_key):
+            raise ValueError("a submitted record needs a job ARN and a manifest key")
+        if self.status is not Status.SUBMITTED and (self.job_arn or self.manifest_key):
+            raise ValueError("only a submitted record has a job ARN or a manifest key")
 
     @classmethod
     def done(
@@ -138,6 +149,30 @@ class LedgerRecord:
     ) -> LedgerRecord:
         """A record that the stage failed, and why."""
         return cls(source, stage, document_key, version, Status.FAILED, code_version, reason=reason)
+
+    @classmethod
+    def submitted(
+        cls,
+        source: str,
+        stage: Stage,
+        document_key: str,
+        version: str,
+        *,
+        code_version: str,
+        job_arn: str,
+        manifest_key: str,
+    ) -> LedgerRecord:
+        """A record that a batch job accepted the document and its result has not been collected."""
+        return cls(
+            source,
+            stage,
+            document_key,
+            version,
+            Status.SUBMITTED,
+            code_version,
+            job_arn=job_arn,
+            manifest_key=manifest_key,
+        )
 
     @property
     def partition(self) -> str:
@@ -171,6 +206,10 @@ def _to_item(record: LedgerRecord) -> dict[str, str]:
         item["reason"] = record.reason
     if record.output_location is not None:
         item["output_location"] = record.output_location
+    if record.job_arn is not None:
+        item["job_arn"] = record.job_arn
+    if record.manifest_key is not None:
+        item["manifest_key"] = record.manifest_key
     return item
 
 
@@ -184,6 +223,8 @@ def _from_item(item: Mapping[str, Any]) -> LedgerRecord:
         code_version=item["code_version"],
         reason=item.get("reason"),
         output_location=item.get("output_location"),
+        job_arn=item.get("job_arn"),
+        manifest_key=item.get("manifest_key"),
         recorded_at=dt.datetime.fromisoformat(item["recorded_at"]),
     )
 
@@ -198,9 +239,9 @@ def pending(versions: Mapping[str, str], records: Iterable[LedgerRecord], *, ret
 
     Returns:
         The keys to do, in the order of `versions`. A document is left out if it is done at its
-        current version, or failed at it and `retry_failed` is not set.
+        current version, submitted to a batch job at it, or failed at it and `retry_failed` is not set.
     """
-    skip = {Status.DONE} if retry_failed else {Status.DONE, Status.FAILED}
+    skip = {Status.DONE, Status.SUBMITTED} if retry_failed else {Status.DONE, Status.SUBMITTED, Status.FAILED}
     settled = {(record.document_key, record.version) for record in records if record.status in skip}
     return [key for key, version in versions.items() if (key, version) not in settled]
 
@@ -226,6 +267,10 @@ class PipelineLedger(Protocol):
 
     def record(self, records: Iterable[LedgerRecord]) -> None:
         """Save records. One for the same source, stage, document and version replaces the earlier one."""
+        ...
+
+    def delete(self, records: Iterable[LedgerRecord]) -> None:
+        """Remove the records with these keys (source, stage, document and version). Missing ones are ignored."""
         ...
 
 
@@ -265,6 +310,12 @@ class DynamoLedger:
             for record in records:
                 batch.put_item(Item=_to_item(record))
 
+    def delete(self, records: Iterable[LedgerRecord]) -> None:
+        """Remove the records with these keys, in batches. Missing ones are ignored."""
+        with self._table.batch_writer(overwrite_by_pkeys=["pk", "sk"]) as batch:
+            for record in records:
+                batch.delete_item(Key={"pk": record.partition, "sk": record.sort})
+
 
 class LocalLedger:
     """The ledger in JSON files in a directory, one per source and stage, for runs on this machine."""
@@ -302,6 +353,23 @@ class LocalLedger:
             path = self._path(source, stage)
             items = self._read(path)
             items.update({record.sort: _to_item(record) for record in group})
+            temporary = path.with_suffix(".json.tmp")
+            temporary.write_text(json.dumps(items, indent=1), encoding="utf-8")
+            os.replace(temporary, path)
+
+    def delete(self, records: Iterable[LedgerRecord]) -> None:
+        """Remove the records with these keys. Each file is replaced whole, as in `record`."""
+        by_partition: dict[tuple[str, Stage], list[LedgerRecord]] = {}
+        for record in records:
+            by_partition.setdefault((record.source, record.stage), []).append(record)
+
+        for (source, stage), group in by_partition.items():
+            path = self._path(source, stage)
+            items = self._read(path)
+            if not any(record.sort in items for record in group):
+                continue
+            for record in group:
+                items.pop(record.sort, None)
             temporary = path.with_suffix(".json.tmp")
             temporary.write_text(json.dumps(items, indent=1), encoding="utf-8")
             os.replace(temporary, path)

@@ -198,3 +198,15 @@ class TestOpus:
             llm = BedrockConverse(model=model, client=MagicMock(), temperature=0.0, max_tokens=10)
             sent = "temperature" in llm._get_all_kwargs()
             assert sent == model.takes_temperature, model
+
+
+class TestRequestTemperature:
+    def test_a_model_that_takes_one_gets_it(self):
+        assert ExtractionConfig(temperature=0.2).request_temperature() == 0.2
+
+    def test_a_model_that_ignores_it_gets_none_whatever_is_set(self):
+        assert ExtractionConfig(extraction_model=OPUS, temperature=0.7).request_temperature() is None
+
+    def test_a_model_that_takes_one_needs_one_set(self):
+        with pytest.raises(ValueError, match="temperature"):
+            ExtractionConfig(temperature=None).request_temperature()

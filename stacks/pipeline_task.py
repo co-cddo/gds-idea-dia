@@ -24,12 +24,12 @@ from gds_idea_cdk_constructs import DeploymentConfig, DeploymentEnvironment
 
 from config import AppConfig
 from dia import __version__
-from dia.config import ExtractionConfig
+from dia.config import ApprovedModel, ExtractionConfig
 from dia.runtime_config import RUNTIME_CONFIG_ENV_VAR, RUNTIME_CONFIG_RESOURCE
 from dia.sources.models import ResolvedLocation
 from stacks.neptune import NeptuneStack
 from stacks.opensearch import OpenSearchStack
-from stacks.shared.iam import grant_bedrock_invoke, permissions_boundary
+from stacks.shared.iam import grant_bedrock_batch, grant_bedrock_invoke, permissions_boundary
 from stacks.storage import StorageStack
 
 _REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
@@ -187,6 +187,7 @@ class PipelineTaskStack(cdk.Stack):
                     "subnet_ids": [subnet.subnet_id for subnet in vpc.private_subnets],
                     "security_group_id": task_security_group.security_group_id,
                     "log_group": self.log_group.log_group_name,
+                    "batch_role_arn": storage.batch_inference_role.role_arn,
                     "cross_account_role_arn": deployment_config.cross_account_role_arn,
                 }
             ),
@@ -209,6 +210,13 @@ class PipelineTaskStack(cdk.Stack):
 
         self.runtime_config_parameter.grant_read(self.task_role)
         grant_bedrock_invoke(self.task_role, region=config.region, model_ids=[ExtractionConfig().embeddings_model])
+        grant_bedrock_batch(
+            self.task_role,
+            region=config.region,
+            account=config.account_number,
+            batch_role_arn=storage.batch_inference_role.role_arn,
+            model_ids=[model.value for model in ApprovedModel],
+        )
 
         self.task_role.add_to_policy(
             iam.PolicyStatement(
