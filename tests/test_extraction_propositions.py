@@ -4,7 +4,7 @@ import pytest
 from botocore.exceptions import ClientError
 from graphrag_toolkit.lexical_graph.errors import ModelError
 from llama_index.core.llms import CompletionResponse, CustomLLM, LLMMetadata
-from llama_index.core.schema import TextNode
+from llama_index.core.schema import NodeRelationship, TextNode
 from pydantic import PrivateAttr
 
 from dia.chunking.nodes import build_chunks
@@ -168,3 +168,60 @@ class TestFingerprint:
             Proposer(FakeLLM(_answer_by_chunk), config).fingerprint
             != Proposer(FakeLLM(_answer_by_chunk), config, prompt_template="Other {text} {source_info}").fingerprint
         )
+
+
+class TestBatchParity:
+    """A batch job sends `render(node)` and reads the answer with `parse`: both must match the on-demand path."""
+
+    def test_render_is_what_the_model_is_sent_on_demand(self):
+        proposer, llm = _proposer()
+        (node,) = _nodes("Alpha text.", department="Home Office")
+
+        proposer([node])
+
+        assert proposer.render(node) == llm.prompts[0]
+
+    def test_render_is_the_message_a_bedrock_chat_model_would_send(self):
+        from unittest.mock import MagicMock
+
+        from llama_index.core import PromptTemplate
+        from llama_index.llms.bedrock_converse import BedrockConverse
+
+        from dia.extraction.propositions import PROMPT_TEMPLATE
+
+        proposer, _ = _proposer()
+        (node,) = _nodes("Alpha text.", department="Home Office")
+        source_info = "\n".join(str(v) for v in node.relationships[NodeRelationship.SOURCE].metadata.values())
+        llm = BedrockConverse(model="eu.anthropic.claude-sonnet-4-6", client=MagicMock())
+
+        (message,) = llm._get_messages(PromptTemplate(PROMPT_TEMPLATE), text=node.text, source_info=source_info)
+
+        assert proposer.render(node) == message.content
+
+    def test_render_has_the_chunk_and_its_documents_metadata(self):
+        proposer, _ = _proposer()
+        (node,) = _nodes("Alpha text.", department="Home Office")
+
+        prompt = proposer.render(node)
+
+        assert "Alpha text." in prompt and "Home Office" in prompt
+        assert "{text}" not in prompt and "{source_info}" not in prompt
+
+    def test_a_chunk_with_no_source_has_no_source_info(self):
+        proposer, _ = _proposer()
+
+        assert "Alpha text." in proposer.render(TextNode(text="Alpha text."))
+
+    @pytest.mark.parametrize(
+        "answer",
+        ["Title\nOne.\nTwo.", "Title\n\nOne.\nOne.\nTwo.\n", "", "\n\n", "  padded  \nline"],
+    )
+    def test_parse_gives_what_the_on_demand_path_gives(self, answer):
+        proposer, _ = _proposer(answer=lambda prompt: answer)
+
+        (on_demand,) = proposer(_nodes("Alpha text."))
+
+        assert Proposer.parse(answer) == on_demand
+
+    def test_parse_keeps_order_and_drops_repeats_and_blank_lines(self):
+        assert Proposer.parse("Title\n\nB.\nA.\nB.\n") == ["Title", "B.", "A."]

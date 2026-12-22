@@ -14,7 +14,7 @@ facts that are not obvious from the code.
 State on 21 December 2026. The text stage (step 10) and the chunk stage's slices 1, 2 and 4 are on `dev`
 (the three chunk PRs, #100, #101 and #103, were stacked, so `dev` has one squash commit, #100). Neither
 stage has been run as a task. Propositions, topics, Opus 5 and the batch building blocks are built and open as a
-stack of four PRs, #105 to #108 (below), and none of that has run against real Bedrock. Step 11 is planned
+stack of six PRs, #105 to #110 (below), and none of that has run against real Bedrock. Step 11 is planned
 (section 2.5). Check `gh pr list` and
 `git log origin/dev` before relying on any of this.
 
@@ -378,8 +378,25 @@ stack of four PRs, #105 to #108 (below), and none of that has run against real B
     credentials, so it does not prove the task role's permissions.
   - Nothing calls any of this yet: no command submits a job.
 
-**Not started:** `--remote` for propositions and topics (13d, 14b; what is missing is listed in
-`docs/plans/extraction-stages.md`, "What `--remote` still needs"), and validate, embed and load.
+- **`propositions --remote` (step 13d; PR 109, not merged).** `dia pipeline propositions --remote` starts a task that
+  runs the batch flow in `dia.pipeline.batch_stage`: collect the answers of jobs that have finished, submit what is
+  pending as one new job, and exit; run it again later. Real ledger, chunks read from the chunks bucket, outputs in
+  `graph-raw` under `propositions/`. A document with a chunk that gets no answer is failed at once and skipped until
+  `--retry-failed`. A failed, stopped or expired job puts its documents back to pending, and they are submitted again in
+  the same run. `dia pipeline batch jobs` lists the submitted jobs. `Proposer.render` and `parse` are pinned by tests to
+  what the on-demand path sends and keeps. **Not run for real**: it needs the deploy, the chunks, and the first real
+  batch job (see `docs/plans/extraction-stages.md`, "What `--remote` needs"). `S3OutputWriter` has an optional `prefix`.
+  The pending-and-read logic is now in four places (chunk, propositions and topics stages, and `batch_stage`): share it
+  in its own PR.
+
+- **`topics --remote` (step 14b; PR 110, not merged).** The same flow as propositions, as a second spec for
+  `dia.pipeline.batch_stage` (`dia.pipeline.topics_batch`): reads the propositions stage's records and its output in
+  `graph-raw`, writes `topics/` there. `Topicer.render`, `parse` and `count` are pinned by tests to what the on-demand
+  path sends and keeps, with an end to end test. The in-task code is one function for both stages
+  (`_run_batch_stage_in_task`), and the option checks are shared (`_check_model_stage_options`). The fake batch service
+  for the command tests is in `tests/batch_fakes.py`. **Not run for real**, and it needs propositions to have run first.
+
+**Not started:** validate, embed and load (steps 15 to 17), and step 11 (logging, metrics, run summaries).
 
 **Old code, removed in #93.** The first build's `extract-text` and its runner, `sources/known.py`,
 `protocol.py` and `s3.py`, `DataSource` and `DocumentReference` (so `dia/types.py`), the `metadata`
@@ -398,8 +415,8 @@ run as tasks, and the chunk stage has not been run against real Bedrock. In orde
 
 ### 2.1 Open PRs
 
-A stack of four, each based on the one before: #105 (propositions, on `dev`), #106 (topics), #107 (Opus 5) and
-#108 (batch module and infrastructure). Merge from the bottom. After each merges, change the next PR's base to
+A stack of six, each based on the one before: #105 (propositions, on `dev`), #106 (topics), #107 (Opus 5),
+#108 (batch module and infrastructure), #109 (`propositions --remote`) and #110 (`topics --remote`). Merge from the bottom. After each merges, change the next PR's base to
 `dev` and merge `dev` into its branch (no force-push). #106's first commit moves code out of #105's files, so a
 change to #105 in review may need a small rebase of the others. If the AI reviewer should look again at a PR
 after a push, remove and re-add the `ai-review` label.
@@ -460,8 +477,8 @@ PDF and Word); it also needs prod deploy access (section 4).
    jobs, submits new ones and exits, and the ledger's new `submitted` status remembers each job. The toolkit's
    batch extractors cannot be used as they are (one blocking call, no job ID, and they ignore our model below 100
    records), so `dia.extraction.batch` is ours. Slices: 13a propositions local, 14a topics local, Opus 5, 13b the
-   batch module and 13c infrastructure are **built and in review (#105 to #108)**; **next are 13d
-   `propositions --remote` and 14b `topics --remote`**. Before 13d: run the first real jobs
+   batch module, 13c infrastructure, 13d `propositions --remote` and 14b `topics --remote` are **built and in review
+   (#105 to #110)**; **next is the first real runs, then step 11 and step 15**. Before the first `--remote` run: run the first real jobs
    (`scripts/check_batch_access.py --wait`, for Sonnet 4.6 and Opus 5) and the real text and chunk runs (2.1a), because
    propositions reads the chunks bucket, which is empty until then. The full list of what `--remote` needs is in the
    plan. Outputs go in `graph-raw` under `propositions/` and `topics/`. Batch is only for Sonnet 4.6 and Opus 5: AWS
@@ -673,7 +690,7 @@ changes, so any output made before #90 stays as it was.
 
 ## 3. Open PRs, branches and issues
 
-**Open PRs.** #105 to #108, the stack described in 2.1. #53 (the chunking draft) is closed.
+**Open PRs.** #105 to #110, the stack described in 2.1. #53 (the chunking draft) is closed.
 Merged: #104 (the plans for steps 11, 13 and 14, and the first version of this handover update).
 Merged for step 12 (stacked, so `dev` has one squash commit): #100 (slice 1), #101 (slice 2), #103 (slice 4).
 Merged for step 10: #93 (removes the first-build text pipeline), #91 (reading a source), #94 (the text stage and `dia pipeline text`; it replaces #92 and #89, which

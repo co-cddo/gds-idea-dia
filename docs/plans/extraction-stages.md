@@ -201,32 +201,58 @@ go in the handover. Status on 21 December 2026:
      It cannot list or tag jobs, and it has no `InvokeModel` on the extraction models: a record that fails
      goes back to pending and is asked again in a later job, so nothing calls a model on demand from a task.
    - The batch role's ARN is in the runtime config (`batch_role_arn`), so code does not build it.
-   - `scripts/check_batch_access.py` runs one tiny real job through `BedrockBatch`. **Run it before 13d**, as
+   - `scripts/check_batch_access.py` runs one tiny real job through `BedrockBatch`. **Run it before the first `--remote` run**, as
      `--wait`, for Sonnet 4.6 and for Opus 5. It settles the points under "To check".
    - No new preflight check: the batch bucket is already checked, and a missing role fails the runtime config.
      Nothing read-only proves a permission to create a job.
-6. **13d, `propositions --remote`**: see "What `--remote` still needs" below.
-7. **14b, `topics --remote`**, reusing `dia.extraction.batch`.
+6. **13d, `propositions --remote`. Built (PR 109).** `dia.pipeline.batch_stage`, `Proposer.render` and `parse`,
+   `dia pipeline batch jobs`. See "What `--remote` needs". *Real run still to do.*
+7. **14b, `topics --remote`. Built (PR 110).** A second `BatchStageSpec` (`dia.pipeline.topics_batch`) for the same
+   runner, with `Topicer.render`, `parse` and `count`. *Real run still to do.*
 
-## What `--remote` still needs
+## What `--remote` needs
 
-Neither `propositions` nor `topics` can run in a task yet. They refuse to, and have no `--remote`.
-What is missing, in order:
+`dia pipeline propositions --remote` (13d, PR 109) and `dia pipeline topics --remote` (14b, PR 110) are built. Both
+use `dia.pipeline.batch_stage` and differ only in their spec. The details below are for propositions, and the notes
+after them say what differs for topics:
 
-1. **Merge and deploy the stack** (#105 to #108), so the task image has the commands and the task role has the
-   permissions above.
-2. **Chunks in the chunks bucket.** Propositions reads the chunk stage's output. The legacy import gave dev's
-   5,888 text records no output location, so only documents the new text stage has done can be chunked. That
-   means text and chunk have to run as tasks first (handover 2.1a).
-3. **A real batch job** with `scripts/check_batch_access.py`, for the output layout and the model and region.
-4. **The stages split for batch (13d).** Today `run_propositions_stage` asks the model in the middle of a
-   document. A remote run needs three steps: build each chunk's prompt, submit, then attach the answers.
-   The prompt must be the one the on-demand path sends, with a test that they match.
-5. **The remote wiring (13d).** `--remote`, `--yes` and `--no-wait` as in the text and chunk commands; the real
-   ledger; an `S3OutputWriter` on `graph-raw` (keys `propositions/{source}/...`); the batch settings from the
-   runtime config; the collect-then-submit order above; `dia pipeline batch jobs`; the new modules in
-   `TASK_MODULES`.
-6. **Topics (14b)** the same, once propositions works.
+- **How it runs.** `--remote [--limit N] [--departments] [--model] [--retry-failed] [--yes] [--no-wait]` confirms (always in
+  production, and in dev unless there is a `--limit`), then starts a task that runs the same command. Inside a task the
+  command is `dia.pipeline.batch_stage.run_batch_stage`: collect, then submit, then exit. `--estimate`, `--input` and
+  `--ignore-ledger` are local only.
+- **Where things are.** The real ledger; the chunk stage's records and outputs; outputs in `graph-raw` at
+  `propositions/{source}/{key}.json`; jobs in the batch bucket under `propositions/{source}/<job name>/`; the batch role
+  from the runtime config; jobs time out after 168 hours (the most Bedrock allows).
+- **Same question both ways.** `Proposer.render` and `Proposer.parse` are what a batch job sends and reads, and tests
+  pin them to what the on-demand path sends and keeps, including an end to end test of the two stages.
+- **A document whose chunk gets no answer is failed at once**, with the reason ("no answer for 1 of 2 chunks"), and is
+  skipped until `--retry-failed` or the document changes. This is simpler than the earlier idea of one automatic retry,
+  which needed the ledger to count attempts. A failed, stopped or expired job is different: its documents go back to
+  pending and are submitted again in the same run.
+- **`dia pipeline batch jobs [--source] [--stage]`** lists the jobs the ledger has documents submitted to: Bedrock's
+  status, the documents, the requests and padding (from the manifest) and how long ago.
+- **One job per run.** All the documents a run takes (the `--limit`) go into one job. Bedrock's quota on records per
+  job is not checked; Bedrock refuses an oversize job, and the error stops the run. Use `--limit` to keep a job small.
+- **Not built:** `--estimate` for a remote run (the local estimate prices on-demand calls; batch is half), and the
+  single shared copy of the pending-and-read logic (see the handover).
+
+What is still needed before a real run, in order:
+
+1. Merge and deploy #105 to #109, so the image has the commands and the task role has the permissions.
+2. Text and chunk run as tasks (handover 2.1a), so the chunks bucket has output. The legacy import gave dev's 5,888
+   text records no output location.
+3. A real batch job with `scripts/check_batch_access.py --wait`, for Sonnet 4.6 and Opus 5.
+4. Then `dia pipeline propositions --remote --limit 10`, `dia pipeline batch jobs`, and the same command again later.
+5. Topics, once propositions works: `dia pipeline topics --remote --limit 10`, with the same checks. Run propositions
+   to the end first, because topics only takes documents the propositions stage has done.
+
+**What differs for topics.** It reads the propositions stage's records and its output in `graph-raw`
+(`propositions/{source}/`), and writes `topics/{source}/{key}.json`. `Topicer.render` fills the prompt as the toolkit
+does (`format_text` of the chunk's propositions, or its own text if it has none; the source's entity classifications,
+one per line; no preferred topics), and `Topicer.parse` is the toolkit's `parse_extracted_topics`. A document with no
+topic in any answer is failed with "no topics". Jobs are in `topics/{source}/` in the batch bucket and are named
+`dia-topics-{phase}-...`. The topics prompt is about 3,700 tokens and goes with every chunk, so the input is the larger
+part of its cost, and the output-size guess (the answer is as long as the input) is untested.
 
 ## To check
 

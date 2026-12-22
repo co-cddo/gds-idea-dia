@@ -432,8 +432,9 @@ detail when its turn comes, using the real output of the stage before it.
   - [x] 13b. `dia.extraction.batch` (submit, status, collect) and the ledger's `submitted` status (#108).
   - [x] 13c. The task role's batch permissions, `batch_role_arn` in the runtime config, and
     `scripts/check_batch_access.py` (#108). Not yet tried against real Bedrock.
-  - [ ] 13d. `propositions --remote`: collect, then submit, then exit; `dia pipeline batch jobs`.
-  - [ ] 14b. `topics --remote`.
+  - [x] 13d. `propositions --remote`: collect, then submit, then exit; `dia pipeline batch jobs` (#109). Built; the real
+    run is to do.
+  - [x] 14b. `topics --remote` (#110). Built; the real run is to do.
 - [ ] 15. **Validate**: port the old repo's cleaning code.
 - [ ] 16. **Embed and load**, written as a new version of each document. Needs `aoss`
   permission on the task role and an OpenSearch check in preflight. This also exercises

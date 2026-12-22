@@ -173,3 +173,43 @@ class TestCache:
         topicer([_node("a", ["x."])])
 
         assert len(llm.prompts) == 1
+
+
+class TestBatchParity:
+    """A batch job sends `render(node)` and reads the answer with `parse`: both must match the on-demand path."""
+
+    @pytest.mark.parametrize("propositions", [["Title", "HMRC funds it."], [], None])
+    def test_render_is_what_the_model_is_sent_on_demand(self, propositions):
+        topicer, llm = _topicer()
+        node = _node("The chunk text.", propositions)
+
+        topicer([node])
+
+        assert topicer.render(node) == llm.prompts[0]
+
+    def test_render_has_the_propositions_and_the_classifications_and_no_leftover_fields(self):
+        topicer, _ = _topicer()
+
+        prompt = topicer.render(_node("The chunk text.", ["Title", "HMRC funds it."]))
+
+        assert "Title\nHMRC funds it." in prompt
+        assert "Government Departments\nProgramme\nSpend ID" in prompt
+        assert "{text}" not in prompt and "{preferred" not in prompt
+
+    def test_a_chunk_with_no_propositions_is_asked_about_by_its_own_text(self):
+        topicer, _ = _topicer()
+
+        assert "The chunk text." in topicer.render(_node("The chunk text.", []))
+
+    @pytest.mark.parametrize("answer", [ANSWER, "nothing useful", "", ANSWER + "\ngarbage line"])
+    def test_parse_gives_what_the_on_demand_path_gives(self, answer):
+        topicer, _ = _topicer(answer=lambda prompt: answer)
+
+        (on_demand,) = topicer([_node("a", ["x."])])
+
+        assert Topicer.parse(answer) == on_demand
+
+    def test_count_is_the_number_of_topics(self):
+        assert Topicer.count(Topicer.parse(ANSWER)) == 1
+        assert Topicer.count(Topicer.parse("nothing useful")) == 0
+        assert Topicer.count({}) == 0
