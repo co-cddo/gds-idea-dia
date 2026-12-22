@@ -1,5 +1,7 @@
 """Errors shared by the stages that ask the model about chunks (propositions and topics)."""
 
+from typing import NoReturn
+
 from botocore.exceptions import ClientError
 from graphrag_toolkit.lexical_graph.errors import ModelError
 
@@ -18,13 +20,13 @@ def _client_error(error: BaseException) -> ClientError | None:
     return None
 
 
-def rejected_as_invalid(error: ModelError) -> DocumentExtractionError | None:
-    """`DocumentExtractionError` if the model rejected the input as invalid, which fails only that document.
+def raise_as_document_error(error: ModelError) -> NoReturn:
+    """Raise `DocumentExtractionError` if the model rejected the input as invalid, which fails only that document.
 
-    Returns None for any other error (throttling that outlasted the retries, no permission, an expired login),
-    which the caller should raise as it is so the run stops.
+    For any other error (throttling that outlasted the retries, no permission, an expired login) it raises `error`
+    as it is, so the run stops.
     """
     behind = _client_error(error)
     if behind is not None and behind.response.get("Error", {}).get("Code") == "ValidationException":
-        return DocumentExtractionError(behind.response["Error"].get("Message", "invalid input"))
-    return None
+        raise DocumentExtractionError(behind.response["Error"].get("Message", "invalid input")) from error
+    raise error

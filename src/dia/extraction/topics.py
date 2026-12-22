@@ -21,7 +21,7 @@ from llama_index.core.llms import LLM
 from llama_index.core.schema import TextNode
 
 from dia.config import ExtractionConfig
-from dia.extraction.errors import rejected_as_invalid
+from dia.extraction.errors import raise_as_document_error
 from dia.pipeline.graph_extraction_prompts import TOPIC_EXTRACTION_PROMPT
 
 PROMPT_TEMPLATE = TOPIC_EXTRACTION_PROMPT
@@ -83,10 +83,7 @@ class ChunkTopicExtractor:
         try:
             results = self._extractor.extract(list(nodes))
         except ModelError as error:
-            rejected = rejected_as_invalid(error)
-            if rejected is not None:
-                raise rejected from error
-            raise
+            raise_as_document_error(error)
         if len(results) != len(nodes):
             raise RuntimeError(f"the extractor gave {len(results)} results for {len(nodes)} chunks")
         return [result[TOPICS_METADATA_KEY] for result in results]
