@@ -38,6 +38,7 @@ TASK_MODULES = [
     "dia.pipeline.propositions_stage",
     "dia.pipeline.run_options",
     "dia.pipeline.text_stage",
+    "dia.pipeline.topics_batch",
     "dia.pipeline.topics_stage",
     "dia.pipeline_ledger",
     "dia.preflight",

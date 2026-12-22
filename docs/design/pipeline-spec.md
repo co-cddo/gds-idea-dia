@@ -434,7 +434,7 @@ detail when its turn comes, using the real output of the stage before it.
     `scripts/check_batch_access.py` (#108). Not yet tried against real Bedrock.
   - [x] 13d. `propositions --remote`: collect, then submit, then exit; `dia pipeline batch jobs` (#109). Built; the real
     run is to do.
-  - [ ] 14b. `topics --remote`.
+  - [x] 14b. `topics --remote` (#110). Built; the real run is to do.
 - [ ] 15. **Validate**: port the old repo's cleaning code.
 - [ ] 16. **Embed and load**, written as a new version of each document. Needs `aoss`
   permission on the task role and an OpenSearch check in preflight. This also exercises
