@@ -424,9 +424,16 @@ detail when its turn comes, using the real output of the stage before it.
     down for the model, `--departments`. Built (#103); the real runs are to do.
 - [ ] 13. **Propositions** and 14. **topics**, planned in `docs/plans/extraction-stages.md`.
   Bedrock batch inference, padded to 100 records, that **submits and exits**: a later run
-  collects. Job state is a `submitted` ledger record. Needs Bedrock batch permissions on
-  the task role. Slices: 13a propositions local, 14a topics local, 13b the batch module,
-  13c infrastructure, 13d `propositions --remote`, 14b `topics --remote`.
+  collects. Job state is a `submitted` ledger record. Sonnet 4.6 is the default model and Opus 5
+  is an option (`--model`); batch is not available for Sonnet 5.5.
+  - [x] 13a. `dia pipeline propositions`, local (#105). Built; the real run is to do.
+  - [x] 14a. `dia pipeline topics`, local (#106). Built; the real run is to do.
+  - [x] Opus 5 as an approved model, with `--model` and per-model prices (#107).
+  - [x] 13b. `dia.extraction.batch` (submit, status, collect) and the ledger's `submitted` status (#108).
+  - [x] 13c. The task role's batch permissions, `batch_role_arn` in the runtime config, and
+    `scripts/check_batch_access.py` (#108). Not yet tried against real Bedrock.
+  - [ ] 13d. `propositions --remote`: collect, then submit, then exit; `dia pipeline batch jobs`.
+  - [ ] 14b. `topics --remote`.
 - [ ] 15. **Validate**: port the old repo's cleaning code.
 - [ ] 16. **Embed and load**, written as a new version of each document. Needs `aoss`
   permission on the task role and an OpenSearch check in preflight. This also exercises

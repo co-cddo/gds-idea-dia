@@ -11,9 +11,11 @@ facts that are not obvious from the code.
 
 ## 1. Where things stand
 
-State on 18 December 2026. The text stage (step 10) and the chunk stage's slices 1, 2 and 4 are on `dev`
+State on 21 December 2026. The text stage (step 10) and the chunk stage's slices 1, 2 and 4 are on `dev`
 (the three chunk PRs, #100, #101 and #103, were stacked, so `dev` has one squash commit, #100). Neither
-stage has been run as a task. Steps 13, 14 and 11 are planned, not built (section 2.5). Check `gh pr list` and
+stage has been run as a task. Propositions, topics, Opus 5 and the batch building blocks are built and open as a
+stack of four PRs, #105 to #108 (below), and none of that has run against real Bedrock. Step 11 is planned
+(section 2.5). Check `gh pr list` and
 `git log origin/dev` before relying on any of this.
 
 **Built, and run for real in dev**
@@ -341,7 +343,43 @@ stage has been run as a task. Steps 13, 14 and 11 are planned, not built (sectio
     - Removed: the unused `dia.embeddings` package (the old batch splitter, the pooled embedder and the batch
       client) and the `aioboto3` dependency.
 
-**Not started:** every stage after the chunk stage (propositions, topics, validate, embed, load).
+- **Propositions and topics, local (steps 13a and 14a; PRs #105 and #106, not merged).** Planned in
+  `docs/plans/extraction-stages.md`. `dia pipeline propositions` and `dia pipeline topics`, each
+  `--limit N | --estimate [--departments] [--input s3|local] [--ignore-ledger] [--retry-failed] [--model]`. They run
+  on a laptop only, with on-demand Bedrock calls, a copy of the ledger, and output under `./output/propositions/` and
+  `./output/topics/`. They refuse to run in a task and have no `--remote`. Each reads the previous stage's done
+  records (chunk, then propositions), asks the model about each chunk, adds the answer to the chunk's metadata
+  (`aws::graph::propositions`, then `aws::graph::topics`, the keys the toolkit's graph build reads), writes the
+  file, and only then records the document as done. A document fails for its own problem only (the model rejects a
+  chunk, or nothing comes back); any other error stops the run. Both use the toolkit's own on-demand extractors and
+  parsers. Propositions uses the toolkit's prompt; topics uses our `graph_extraction_prompts.TOPIC_EXTRACTION_PROMPT`
+  with the source's `DocumentType.entity_classifications`. The toolkit's answer cache (`./cache/llm/`, gitignored) is
+  on, so asking about the same chunk again is free. **Not run against real Bedrock**: the first real runs are
+  `--estimate`, then `--limit 2`, read by eye, and they should replace the guessed output sizes in both estimates
+  (30% and 100% of the input). Shared code: `dia.pipeline.output_reader` (one reader for stage outputs),
+  `dia.pipeline.run_options`, `dia.extraction.errors` and `dia.extraction.pricing`. `_find_pending` and
+  `_read_pending` are close copies in the chunk, propositions and topics stages: share them in their own PR.
+- **Opus 5 (PR #107, not merged).** `--model eu.anthropic.claude-opus-5` on both commands. Sonnet 4.6 stays the
+  default. Opus gets no temperature (llama_index leaves it out; `MODELS_WITHOUT_TEMPERATURE`, checked by a test
+  against the installed llama_index) and has thinking turned off (it thinks by default, billed as output).
+  `--estimate` prices the chosen model from `dia.extraction.pricing`. Opus 5 is 5/3 of Sonnet 4.6 on every price.
+  The Sonnet vs Opus comparison script is deliberately left for a PR at the end.
+- **Batch building blocks (steps 13b and 13c; PR #108, not merged).**
+  - `dia.extraction.batch.BedrockBatch`: `submit`, `status` and `collect`, none of which wait (plan: "The batch
+    module"). Padded to 100 records. Only the Anthropic Messages format. A cut-off answer collects as `None`.
+  - The ledger has a `submitted` status with `job_arn` and `manifest_key`, a `delete` method on both ledgers, and
+    `pending()` skips submitted documents. `dia pipeline ledger status` has a `submitted` column.
+  - The task role can create, get and stop batch jobs on the approved models and pass the batch role to Bedrock
+    (`stacks/shared/iam.py: grant_bedrock_batch`). It has no `InvokeModel` on the extraction models and cannot list
+    jobs. The runtime config has a new required field, `batch_role_arn`. **Because of that, code from this PR cannot
+    read dev's parameter until the stack is deployed, and older code cannot read it after** (the model rejects
+    unknown fields): update your checkout after the deploy.
+  - `scripts/check_batch_access.py [--model M] [--wait]` runs one tiny real job. **Not yet run.** It uses your own
+    credentials, so it does not prove the task role's permissions.
+  - Nothing calls any of this yet: no command submits a job.
+
+**Not started:** `--remote` for propositions and topics (13d, 14b; what is missing is listed in
+`docs/plans/extraction-stages.md`, "What `--remote` still needs"), and validate, embed and load.
 
 **Old code, removed in #93.** The first build's `extract-text` and its runner, `sources/known.py`,
 `protocol.py` and `s3.py`, `DataSource` and `DocumentReference` (so `dia/types.py`), the `metadata`
@@ -349,7 +387,7 @@ package, the old ledger and its `dia ledger` commands, the filters, `TextExtract
 `docs/extract-text.md`, about 4,900 lines. It leaves the old
 DynamoDB table `dia-ledger-{phase}` deployed (CDK retains it, and the task role keeps a grant on it):
 drop it in an infra PR, since deleting a table is destructive. Still the first build, to replace or keep
-when their step comes: `graph_extraction_prompts.py` (step 14), `clients/` and the agent. `writers/` is used by the text and chunk stages. The graph extraction adapter
+when their step comes: `clients/` and the agent (`graph_extraction_prompts.py` is used by the topics stage). `writers/` is used by the text and chunk stages. The graph extraction adapter
 and source went with the chunk stage (`dia.chunking.nodes` and `dia.pipeline.output_reader` replace them).
 `src/dia/processing/` and `src/dia/text/` are empty packages nothing imports.
 
@@ -360,8 +398,11 @@ run as tasks, and the chunk stage has not been run against real Bedrock. In orde
 
 ### 2.1 Open PRs
 
-None for the pipeline. If the AI reviewer should look again at a PR after a push, remove and re-add the
-`ai-review` label.
+A stack of four, each based on the one before: #105 (propositions, on `dev`), #106 (topics), #107 (Opus 5) and
+#108 (batch module and infrastructure). Merge from the bottom. After each merges, change the next PR's base to
+`dev` and merge `dev` into its branch (no force-push). #106's first commit moves code out of #105's files, so a
+change to #105 in review may need a small rebase of the others. If the AI reviewer should look again at a PR
+after a push, remove and re-add the `ai-review` label.
 
 ### 2.1a The first real runs of text and chunk
 
@@ -418,10 +459,13 @@ PDF and Word); it also needs prod deploy access (section 4).
    **submit and exit**: a batch job can take more than a day, so a `--remote` run collects the results of earlier
    jobs, submits new ones and exits, and the ledger's new `submitted` status remembers each job. The toolkit's
    batch extractors cannot be used as they are (one blocking call, no job ID, and they ignore our model below 100
-   records), so `dia.batch` is ours and reuses the toolkit's request and output helpers. Slices, in order: 13a
-   propositions local, 14a topics local, 13b `dia.batch`, 13c infrastructure (task role batch permissions,
-   `iam:PassRole`), 13d `propositions --remote`, 14b `topics --remote`. Outputs go in `graph-raw` under
-   `propositions/` and `topics/`. The local stages come first so the trial runs end to end on a laptop sooner.
+   records), so `dia.extraction.batch` is ours. Slices: 13a propositions local, 14a topics local, Opus 5, 13b the
+   batch module and 13c infrastructure are **built and in review (#105 to #108)**; **next are 13d
+   `propositions --remote` and 14b `topics --remote`**. Before 13d: run the first real jobs
+   (`scripts/check_batch_access.py --wait`, for Sonnet 4.6 and Opus 5) and the real text and chunk runs (2.1a), because
+   propositions reads the chunks bucket, which is empty until then. The full list of what `--remote` needs is in the
+   plan. Outputs go in `graph-raw` under `propositions/` and `topics/`. Batch is only for Sonnet 4.6 and Opus 5: AWS
+   says Sonnet 5.5 has no batch, so it is not approved.
 7. **Step 11, logging, metric filters and run summaries** (`docs/plans/observability.md`), **after steps 13 and 14**,
    wired into all four stages in one PR. Powertools `Logger` only: metrics are CloudWatch metric filters on the
    per-document outcome lines, because Powertools Metrics writes EMF, which the task's `awslogs` driver does not
@@ -629,7 +673,8 @@ changes, so any output made before #90 stays as it was.
 
 ## 3. Open PRs, branches and issues
 
-**Open PRs.** None for the pipeline apart from #53 (the chunking draft), which is to be closed: see below.
+**Open PRs.** #105 to #108, the stack described in 2.1. #53 (the chunking draft) is closed.
+Merged: #104 (the plans for steps 11, 13 and 14, and the first version of this handover update).
 Merged for step 12 (stacked, so `dev` has one squash commit): #100 (slice 1), #101 (slice 2), #103 (slice 4).
 Merged for step 10: #93 (removes the first-build text pipeline), #91 (reading a source), #94 (the text stage and `dia pipeline text`; it replaces #92 and #89, which
 were merged into the stack branches by mistake and reverted) and #90 (extractors: each table once, in reading
@@ -643,7 +688,7 @@ deployed, so nothing breaks, but the documents must be copied in before they are
 
 **#53, the chunking draft: replaced.** Its ADR (`docs/adr/0001-...`) and its extraction plan
 (`docs/plans/graph-extraction-stage.md`, for steps 13 and 14) are now on `dev`, each with a note on what is
-superseded. Its code was rewritten small as the chunk stage, so #53 can be closed. Keep the `graph-chunking`
+superseded. Its code was rewritten small as the chunk stage, and #53 is closed. Keep the `graph-chunking`
 branch until steps 13 and 14 no longer need it for reference. The `graph-extraction-runner` branch is abandoned.
 
 **Issues**
@@ -912,6 +957,13 @@ what you don't need.
 - `dia pipeline text` as a task (section 2.3): the task role has never read GATS through the narrowed session
   or written the text-extracted bucket and ledger from a task.
 - `source gats_business_cases` in preflight, after #78 (see section 1).
+- `dia pipeline chunk` against real Bedrock and as a task, and `propositions` and `topics` against real Bedrock
+  (sections 1 and 2.1a). Their `--estimate` constants are guesses.
+- **Bedrock batch jobs, end to end.** Nothing has created one in this account. Unknown until the first real job
+  (`scripts/check_batch_access.py`): whether Bedrock takes the `eu.` profile ID for a batch job, the output file
+  layout `collect` reads, the input quotas, and `thinking: disabled` on Opus 5.
+- **The task role's batch permissions** (`grant_bedrock_batch`). They follow AWS's documented actions and resources
+  and are tested as policy text only. The first `--remote` batch run is the real test.
 - The Neptune read, write and delete action names in `stacks/pipeline_task.py`
   (`ReadDataViaQuery`, `WriteDataViaQuery`, `DeleteDataViaQuery`). Only
   `GetEngineStatus` has run.

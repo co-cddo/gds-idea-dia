@@ -39,8 +39,7 @@ so a model that has no temperature parameter fails with a `KeyError`: the approv
 
 ## Decisions
 
-1. **Always pass `llm=`**, built from `ExtractionConfig` (`to_llm()`, re-added here with
-   the code that uses it). Never set `EXTRACTION_MODEL` as a fallback: a loud failure is
+1. **Always pass `llm=`**, built from `ExtractionConfig` by `dia.extraction.llm.build_llm`. Never set `EXTRACTION_MODEL` as a fallback: a loud failure is
    better than the wrong model.
 2. **A remote run submits and exits. A later run collects.** Batch jobs can take more
    than a day, so no task waits on one. The ledger remembers the jobs.
@@ -56,7 +55,9 @@ so a model that has no temperature parameter fails with a `KeyError`: the approv
 6. **Prompts.** Topics uses `TOPIC_EXTRACTION_PROMPT` from `graph_extraction_prompts.py`
    and `DocumentType.entity_classifications` for `{preferred_entity_classifications}`.
    Propositions uses the toolkit's own prompt until a real run says otherwise.
-7. **Logging stays plain** (`logging` and a printed summary) until step 11, which wires
+7. **The model is a choice, and Sonnet 4.6 is the default.** `--model` picks one of the approved
+   models (`ApprovedModel`: Sonnet 4.6, Sonnet 4.5 and Opus 5). See "Models" below.
+8. **Logging stays plain** (`logging` and a printed summary) until step 11, which wires
    all four stages ([`observability.md`](observability.md)). Each new stage decides a
    document's outcome in one place, so that wiring is small.
 
@@ -132,19 +133,49 @@ accepted and logged.
 
 ## The batch module
 
-`dia.batch`, a small interface with no wait loop:
+`dia.extraction.batch` (built, 13b). `BedrockBatch(bedrock, s3, config, settings)` has three calls and no
+wait loop:
 
 ```python
-ref = submit(records, spec)     # pad, upload, create the job -> JobRef (ARN, manifest key)
-status(ref)                     # Completed, Running, ...
-results = collect(ref)          # {record_id: text | None}, None for a failed record
+sub = batch.submit(records)      # pad to 100, upload input and manifest, create the job -> Submission
+batch.status(sub.job)            # JobState.RUNNING, FINISHED or FAILED, plus Bedrock's message
+batch.collect(sub.job)           # {record_id: text | None}, real records only
 ```
 
-Tests use a fake Bedrock client, as the chunk stage's tests use a fake embedder. The
-stage code (`propositions_stage`, `topics_stage`) owns the documents and the ledger and
-calls only these three functions.
+- A `BatchRecord` is an ID and the whole prompt. The request is built here, in the Anthropic Messages format,
+  and not by the toolkit: its helper reads `temperature` directly and raises `KeyError` for Opus 5. A model that
+  ignores temperature gets none, and a model that thinks by default (Opus 5) gets `thinking: disabled`.
+- `None` means the record failed, was missing from the output, or was cut off at the token limit (a cut-off
+  answer would parse into a shorter, wrong one). The stage treats `None` as "back to pending".
+- Each job has its own folder in the batch bucket: `input/records.jsonl`, `output/` and `manifest.json`, which
+  lists the real record IDs and is written before the job is created.
+- `PartiallyCompleted` is `FINISHED`: its failed records collect as `None`. `Failed`, `Stopped` and `Expired`
+  are `FAILED`. A status Bedrock adds later is an error, not a guess.
 
-## The ledger
+Tests use a fake Bedrock client and moto S3. The stage code (`propositions_stage`, `topics_stage`) owns the
+documents and the ledger and calls only these three functions.
+
+## Models
+
+Checked against AWS's docs and published price list on 21 December 2026. Prices are for the `eu.` profile that
+serves eu-west-2, in US dollars per million tokens, and drift: they are in `dia.extraction.pricing`.
+
+| | Sonnet 4.6 | Opus 5 | Sonnet 5.5 |
+|---|---|---|---|
+| Batch jobs | yes | yes | **no**: the model card says Batch: No, and it is not on the batch models page |
+| On-demand input / output | 3.30 / 16.50 | 5.50 / 27.50 | 2.20 / 11.00 |
+| Batch input / output | 1.65 / 8.25 | 2.75 / 13.75 | no batch price |
+| Temperature | taken | ignored | ignored |
+| Thinking | off unless asked | **on by default** (we turn it off) | on by default, cannot be turned off |
+| Approved here | yes (default) | yes | no |
+
+- Batch is half the on-demand price. Opus 5 costs 5/3 of Sonnet 4.6, input and output, batch or not.
+- Prompt caching is not used. AWS says it works only on on-demand calls and not with batch, and batch is half
+  price on everything, including the output that dominates our cost.
+- A batch job's timeout is 24 to 168 hours (default 24).
+- Sonnet 5.5 is not approved: AWS says no batch, and the installed llama_index cannot build its model ID.
+
+## The ledger## The ledger
 
 A new `Status.SUBMITTED`, with `job_arn` and `manifest_key` on the record. `pending()`
 skips submitted documents. The rule stays: record `done` only after the output is written.
@@ -153,38 +184,66 @@ record count and padding.
 
 ## The slices
 
-Each slice is one PR, leaves its command runnable, and ends with a real run whose numbers
-go in the handover.
+Each slice is one PR, leaves its command runnable where it has one, and ends with a real run whose numbers
+go in the handover. Status on 21 December 2026:
 
-1. **13a, propositions, local.** `dia pipeline propositions --limit N`, on-demand
-   `LLMPropositionExtractor(llm=...)`, `ExtractionConfig.to_llm()` and `fingerprint`, the
-   chunk reader, the output model, `run_propositions_stage`, `--estimate`,
-   `--departments`. *Check:* 2 documents read by eye; counts and seconds each.
-2. **14a, topics, local.** The same shape, reading propositions, with the real prompt and
-   classifications. After this the trial runs text, chunk, propositions and topics on a
-   laptop. *Check:* the `topics` output loads with `TopicCollection.model_validate`, and
-   entities and relationships are read by eye.
-3. **13b, `dia.batch`.** The module and its fake-Bedrock tests, plus the ledger's
-   `SUBMITTED` status. No command uses it yet.
-4. **13c, infrastructure.** The task role: `bedrock:CreateModelInvocationJob`,
-   `GetModelInvocationJob`, `ListModelInvocationJobs` and `StopModelInvocationJob`;
-   `iam:PassRole` on `dia-batch-inference-{phase}`; `InvokeModel` for the extraction model
-   and its inference profile (the on-demand retry of a failed record needs it).
-   `grant_bedrock_invoke` has a fixed statement ID, so it takes one. Preflight checks the
-   role and the bucket. *Check:* a job on Sonnet 4.6 through the `eu.` profile runs in
-   eu-west-2, and the job timeout maximum.
-5. **13d, `propositions --remote`**: collect and submit as above, and
-   `dia pipeline batch jobs`. *Check:* `--remote --limit 10` in dev, run again until done,
-   compare with 13a's output; record job time, cost and padding.
-6. **14b, `topics --remote`**, reusing `dia.batch`.
+1. **13a, propositions, local. Built (#105).** `dia pipeline propositions --limit N [--estimate]
+   [--departments] [--input s3|local] [--model]`, on-demand, writing to `./output/propositions/`. *Real run
+   still to do:* 2 documents read by eye; counts and seconds each.
+2. **14a, topics, local. Built (#106).** The same shape, reading propositions, with the real prompt and the
+   source's entity classifications. *Real run still to do:* the output loads with
+   `TopicCollection.model_validate`, and entities and relationships are read by eye.
+3. **Opus 5 as an option. Built (#107).** `--model`, per-model prices, no temperature and no thinking for Opus.
+4. **13b, `dia.extraction.batch` and the ledger's `submitted` status. Built (#108).** No command uses it yet.
+5. **13c, infrastructure. Built (#108); deployed on merge, and not yet tried against real Bedrock.**
+   - The task role can create, get and stop batch jobs on the approved models (the `eu.` profile and the
+     foundation model in any region it routes to), and pass the batch role to Bedrock, only to Bedrock.
+     It cannot list or tag jobs, and it has no `InvokeModel` on the extraction models: a record that fails
+     goes back to pending and is asked again in a later job, so nothing calls a model on demand from a task.
+   - The batch role's ARN is in the runtime config (`batch_role_arn`), so code does not build it.
+   - `scripts/check_batch_access.py` runs one tiny real job through `BedrockBatch`. **Run it before 13d**, as
+     `--wait`, for Sonnet 4.6 and for Opus 5. It settles the points under "To check".
+   - No new preflight check: the batch bucket is already checked, and a missing role fails the runtime config.
+     Nothing read-only proves a permission to create a job.
+6. **13d, `propositions --remote`**: see "What `--remote` still needs" below.
+7. **14b, `topics --remote`**, reusing `dia.extraction.batch`.
+
+## What `--remote` still needs
+
+Neither `propositions` nor `topics` can run in a task yet. They refuse to, and have no `--remote`.
+What is missing, in order:
+
+1. **Merge and deploy the stack** (#105 to #108), so the task image has the commands and the task role has the
+   permissions above.
+2. **Chunks in the chunks bucket.** Propositions reads the chunk stage's output. The legacy import gave dev's
+   5,888 text records no output location, so only documents the new text stage has done can be chunked. That
+   means text and chunk have to run as tasks first (handover 2.1a).
+3. **A real batch job** with `scripts/check_batch_access.py`, for the output layout and the model and region.
+4. **The stages split for batch (13d).** Today `run_propositions_stage` asks the model in the middle of a
+   document. A remote run needs three steps: build each chunk's prompt, submit, then attach the answers.
+   The prompt must be the one the on-demand path sends, with a test that they match.
+5. **The remote wiring (13d).** `--remote`, `--yes` and `--no-wait` as in the text and chunk commands; the real
+   ledger; an `S3OutputWriter` on `graph-raw` (keys `propositions/{source}/...`); the batch settings from the
+   runtime config; the collect-then-submit order above; `dia pipeline batch jobs`; the new modules in
+   `TASK_MODULES`.
+6. **Topics (14b)** the same, once propositions works.
 
 ## To check
 
-- Batch jobs for the `eu.` Sonnet 4.6 profile in eu-west-2: availability, quotas, the
-  timeout maximum, and whether the job needs the profile ID or a foundation model ARN.
-- Records over a batch input limit (records per job and bytes per record): chunks are up
-  to about 7,900 tokens, so a record is large.
-- What a failed record looks like in the output file, and whether the toolkit's on-demand
-  retry (`process_batch_output_sync`) is worth reusing or the retry is ours.
+Confirmed from AWS's docs (21 December 2026): a job's timeout is 24 to 168 hours; Sonnet 4.6 and Opus 5 support
+batch and Sonnet 5.5 does not; batch costs half; prompt caching is on-demand only.
+
+Still open, and settled by the first real job (`scripts/check_batch_access.py`):
+
+- Batch jobs on the `eu.` profile in eu-west-2: whether Bedrock accepts the profile ID or wants the plain
+  model ID for Sonnet 4.6. The task role's permissions cover both.
+- A job's output layout: `collect` expects `*.jsonl.out` files under the job's `output/` folder.
+- Records over a batch input limit (records per job and bytes per record): chunks are up to about 7,900
+  tokens, so a record is large. Bedrock refuses an oversize job at submit.
+- Whether `thinking: disabled` is accepted in an Opus 5 batch request.
+- Whether the batch role needs its `bedrock:InvokeModel` on `*` narrowed. AWS's template for a cross-region
+  profile lists the profile and the foundation model in each region; the role has `*` today (sid
+  `BatchInference`, in `StorageStack`), which is wider than that.
 - The proposition prompt's first line is a title and stays first in the list. Check that
   topics reads it as intended.
+- The output-size guesses in both `--estimate`s (30% and 100% of the input) are unmeasured.
