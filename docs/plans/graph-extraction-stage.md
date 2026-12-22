@@ -1,5 +1,8 @@
 # Plan: Stage 2b — Graph Extraction
 
+> **Superseded by [`extraction-stages.md`](extraction-stages.md)**, which is the plan for
+> steps 13 and 14. Kept for the reasoning on job sizing and the toolkit's fallback bug.
+>
 > **Carried over from #53, for steps 13 and 14.** It was written against the first build:
 > the old ledger (`get_unprocessed`, `mark_processed_many`), `dia extract-graph`, `ChunkStore`
 > and the `chunks` bucket layout no longer exist or have changed. Chunks are now one JSON per
