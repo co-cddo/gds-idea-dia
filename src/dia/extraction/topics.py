@@ -16,7 +16,9 @@ from typing import Any
 from graphrag_toolkit.lexical_graph.errors import ModelError
 from graphrag_toolkit.lexical_graph.indexing.constants import PROPOSITIONS_KEY, TOPICS_KEY
 from graphrag_toolkit.lexical_graph.indexing.extract import TopicExtractor, default_preferred_values
+from graphrag_toolkit.lexical_graph.indexing.utils.topic_utils import format_list, format_text, parse_extracted_topics
 from graphrag_toolkit.lexical_graph.utils.llm_cache import LLMCache
+from llama_index.core import PromptTemplate
 from llama_index.core.llms import LLM
 from llama_index.core.schema import TextNode
 
@@ -55,6 +57,8 @@ class Topicer:
         entity_classifications: Sequence[str],
         prompt_template: str = PROMPT_TEMPLATE,
     ) -> None:
+        self._prompt_template: str = prompt_template
+        self._classifications: list[str] = list(entity_classifications)
         self._fingerprint: str = config.fingerprint(prompt_template, *entity_classifications)
         self._extractor = TopicExtractor(
             llm=LLMCache(llm=llm, enable_cache=config.enable_cache),
@@ -68,6 +72,33 @@ class Topicer:
     def fingerprint(self) -> str:
         """`ExtractionConfig.fingerprint` of the model settings, the prompt and the classifications."""
         return self._fingerprint
+
+    def render(self, node: TextNode) -> str:
+        """The complete prompt for one chunk: what the on-demand path sends, so a batch job asks the same thing.
+
+        The toolkit fills `{text}` with the chunk's propositions (its own text when it has none), and
+        `{preferred_entity_classifications}` with the classifications, one per line. There are no preferred topics.
+        """
+        text: str = format_text(node.metadata.get(PROPOSITIONS_KEY) or node.text)
+        return PromptTemplate(self._prompt_template).format(
+            text=text,
+            preferred_entity_classifications=format_list(self._classifications),
+            preferred_topics=format_list([]),
+        )
+
+    @staticmethod
+    def parse(answer: str) -> dict[str, Any]:
+        """The topic collection in a model's answer, as the dict the toolkit keeps under `aws::graph::topics`.
+
+        Lines the toolkit's parser cannot read are dropped, so an answer with none it can read has no topics.
+        """
+        collection, _ = parse_extracted_topics(answer)
+        return collection.model_dump()
+
+    @staticmethod
+    def count(collection: dict[str, Any]) -> int:
+        """How many topics a parsed answer holds."""
+        return len(collection.get("topics", []))
 
     def __call__(self, nodes: Sequence[TextNode]) -> list[dict[str, Any]]:
         """The topic collection of each chunk, in the order of `nodes`. No nodes means no call.
