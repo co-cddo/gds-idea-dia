@@ -267,6 +267,15 @@ class BedrockBatch:
             found[record["recordId"]] = self._answer(record)
         return {record_id: found.get(record_id) for record_id in manifest["record_ids"]}
 
+    def job_size(self, job: JobRef) -> tuple[int, int]:
+        """How many real records the job holds and how many filler records were added to it, from its manifest.
+
+        Raises:
+            BatchError: The manifest cannot be read.
+        """
+        manifest: dict[str, Any] = self._read_manifest(job)
+        return len(manifest["record_ids"]), manifest["padding"]
+
     def _check(self, records: Sequence[BatchRecord]) -> None:
         if not records:
             raise ValueError("a job needs at least one record")

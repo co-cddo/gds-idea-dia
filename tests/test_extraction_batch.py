@@ -348,3 +348,15 @@ class TestCollect:
         bedrock.finish({"aws::a": "kept"})
 
         assert _batch(s3, bedrock).collect(job) == {"aws::a": "kept"}
+
+
+class TestJobSize:
+    def test_it_says_how_many_records_are_real_and_how_many_are_padding(self, s3, bedrock):
+        batch = _batch(s3, bedrock)
+        job = batch.submit(_records(3)).job
+
+        assert batch.job_size(job) == (3, MIN_RECORDS_PER_JOB - 3)
+
+    def test_a_job_with_no_manifest_is_an_error(self, s3, bedrock):
+        with pytest.raises(BatchError, match="no manifest"):
+            _batch(s3, bedrock).job_size(JobRef("arn:job", "nope/manifest.json"))

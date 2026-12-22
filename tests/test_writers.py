@@ -137,6 +137,26 @@ def test_s3_writer_writes_object(s3_client):
     assert payload == {"key": "docs/a.pdf", "text": "hello"}
 
 
+def test_s3_writer_puts_every_key_under_its_prefix(s3_client):
+    writer = S3OutputWriter(bucket=BUCKET, s3_client=s3_client, prefix="propositions")
+
+    writer.write("source/docs/a.pdf.json", {"text": "hello"})
+
+    keys = [o["Key"] for o in s3_client.list_objects_v2(Bucket=BUCKET)["Contents"]]
+    assert keys == ["propositions/source/docs/a.pdf.json"]
+
+
+def test_s3_writer_with_no_prefix_writes_the_key_as_given(s3_client):
+    S3OutputWriter(bucket=BUCKET, s3_client=s3_client).write("a.json", {})
+
+    assert [o["Key"] for o in s3_client.list_objects_v2(Bucket=BUCKET)["Contents"]] == ["a.json"]
+
+
+def test_s3_writer_refuses_a_prefix_with_a_trailing_slash(s3_client):
+    with pytest.raises(ValueError, match="slash"):
+        S3OutputWriter(bucket=BUCKET, s3_client=s3_client, prefix="propositions/")
+
+
 def test_s3_writer_sets_content_type(s3_client):
     writer = S3OutputWriter(bucket=BUCKET, s3_client=s3_client)
 

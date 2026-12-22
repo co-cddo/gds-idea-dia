@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
@@ -19,6 +20,7 @@ if TYPE_CHECKING:
 
     from dia.config import ChunkingConfig, ExtractionConfig
     from dia.naming import Names
+    from dia.pipeline.batch_stage import BatchRunSummary
     from dia.pipeline.chunk_stage import ChunkEstimate, ChunkRunSummary
     from dia.pipeline.propositions_stage import PropositionsEstimate, PropositionsRunSummary
     from dia.pipeline.text_stage import TextRunSummary
@@ -49,6 +51,9 @@ app.add_typer(pipeline_app, name="pipeline")
 
 pipeline_ledger_app = typer.Typer(help="Inspect what the pipeline has done to each document.")
 pipeline_app.add_typer(pipeline_ledger_app, name="ledger")
+
+pipeline_batch_app = typer.Typer(help="Look at the Bedrock batch jobs the pipeline has submitted.")
+pipeline_app.add_typer(pipeline_batch_app, name="batch")
 
 agent_app = typer.Typer(help="Query the digital intelligence agent.")
 app.add_typer(agent_app, name="agent")
@@ -1066,8 +1071,8 @@ def propositions(
         typer.Option(
             "--limit",
             min=1,
-            help="Ask about at most N documents, the newest first. Required unless --estimate: "
-            "each chunk is one call to the model.",
+            help="Ask about at most N documents, the newest first. Required for a local run unless --estimate: "
+            "each chunk is one call to the model. With --remote it is the size of the new batch job.",
         ),
     ] = None,
     departments: Annotated[
@@ -1104,28 +1109,189 @@ def propositions(
     retry_failed: Annotated[
         bool, typer.Option("--retry-failed", help="Do documents that failed at their current version again.")
     ] = False,
+    remote: Annotated[
+        bool,
+        typer.Option(
+            "--remote",
+            help="Run as a task in the cloud, with Bedrock batch jobs: collect the answers of earlier jobs, "
+            "submit the rest as a new job, and exit. Run it again later to collect.",
+        ),
+    ] = False,
+    skip_confirmation_prompt: Annotated[
+        bool, typer.Option("--yes", "-y", help="With --remote, skip the confirmation prompt.")
+    ] = False,
+    no_wait: Annotated[
+        bool, typer.Option("--no-wait", help="With --remote, start the task and return without following it.")
+    ] = False,
 ) -> None:
     """Ask the model for the propositions of each chunk, as the third graph stage.
 
-    Runs on this machine with on-demand Bedrock calls, writes only to ./output/propositions/, and works on a
-    copy of the ledger. The model is billed by the call: answers are kept in ./cache/llm/, so asking again about
-    the same chunk is free. Remote runs are not available yet.
+    A local run uses on-demand Bedrock calls, writes only to ./output/propositions/, and works on a copy of the
+    ledger. The model is billed by the call: answers are kept in ./cache/llm/, so asking again about the same
+    chunk is free.
+
+    With --remote it starts a task that uses Bedrock batch jobs, at half the price. A job can take more than a day,
+    so the task does not wait for it: each run collects the answers of jobs that have finished, submits what is
+    still pending as one new job, and exits. Run it again later, until it reports nothing submitted or waiting.
+    The task writes to the graph-raw bucket and the real ledger, after a confirmation (always in production, and
+    in dev unless there is a --limit).
     """
     from dia.preflight import running_in_ecs_task
 
-    if running_in_ecs_task():
-        raise typer.BadParameter("this stage cannot run in a task yet.", param_hint="propositions")
-    if limit is None and not estimate:
-        raise typer.BadParameter("a run needs a limit: each chunk is a call to the model.", param_hint="--limit")
-    _run_propositions_here(
-        limit,
-        _split_departments(departments),
-        estimate,
-        input_from,
-        ignore_ledger,
-        retry_failed,
-        extraction_config(model),
-    )
+    in_task: bool = running_in_ecs_task()
+    if remote and in_task:
+        raise typer.BadParameter("--remote cannot be used inside a task.", param_hint="--remote")
+    for flag, name in ((skip_confirmation_prompt, "--yes"), (no_wait, "--no-wait")):
+        if flag and not remote:
+            raise typer.BadParameter(f"{name} only applies with --remote.", param_hint=name)
+    if ignore_ledger and (remote or in_task):
+        raise typer.BadParameter(
+            "--ignore-ledger only applies to a local run: it would redo documents the real ledger has.",
+            param_hint="--ignore-ledger",
+        )
+    if input_from is not UpstreamInput.S3 and (remote or in_task):
+        raise typer.BadParameter(
+            "--input only applies to a local run: a --remote run always reads the real chunk outputs.",
+            param_hint="--input",
+        )
+    if estimate and (remote or in_task):
+        raise typer.BadParameter("--estimate only applies to a local run.", param_hint="--estimate")
+    if limit is None and not (remote or in_task or estimate):
+        raise typer.BadParameter("a local run needs a limit: each chunk is a call to the model.", param_hint="--limit")
+    wanted: list[str] | None = _split_departments(departments)  # checks the value; a task parses it itself
+    config: ExtractionConfig = extraction_config(model)  # checks the model
+
+    if remote:
+        _start_stage_task(
+            "propositions",
+            limit,
+            departments,
+            model,
+            retry_failed,
+            skip_confirmation_prompt=skip_confirmation_prompt,
+            wait=not no_wait,
+        )
+    elif in_task:
+        _run_propositions_in_task(limit, wanted, retry_failed, config)
+    else:
+        _run_propositions_here(limit, wanted, estimate, input_from, ignore_ledger, retry_failed, config)
+
+
+def _start_stage_task(
+    stage: str,
+    limit: int | None,
+    departments: str | None,
+    model: str | None,
+    retry_failed: bool,
+    *,
+    skip_confirmation_prompt: bool,
+    wait: bool,
+) -> None:
+    """Confirm if the rules say so, then start `dia pipeline <stage>` as a task."""
+    from gds_idea_cdk_constructs import DeploymentEnvironment
+
+    from dia.cli_helpers import detect_environment, remote_run_warning
+
+    environment: DeploymentEnvironment = detect_environment()
+    warning: str | None = remote_run_warning(environment, limit)
+    if warning and not skip_confirmation_prompt:
+        typer.echo(f"Warning: {warning}")
+        typer.confirm("Start the task?", default=False, abort=True)
+
+    command = ["pipeline", stage]
+    if limit is not None:
+        command += ["--limit", str(limit)]
+    if departments is not None:
+        command += ["--departments", departments]
+    if model is not None:
+        command += ["--model", model]
+    if retry_failed:
+        command.append("--retry-failed")
+    typer.echo(f"Running in {'production' if environment == DeploymentEnvironment.PRODUCTION else 'dev'}.")
+    _run_remote(command, wait=wait)
+
+
+def _run_propositions_in_task(
+    limit: int | None, departments: list[str] | None, retry_failed: bool, config: ExtractionConfig
+) -> None:
+    """Run the propositions stage as a task: Bedrock batch jobs, the real ledger and the graph-raw bucket.
+
+    It collects the answers of jobs that have finished and submits the rest as one new job. It does not wait.
+    """
+    import boto3
+    from botocore.exceptions import BotoCoreError, ClientError
+
+    from dia import __version__
+    from dia.cli_helpers import detect_environment
+    from dia.extraction.batch import BatchError, BatchSettings, BedrockBatch
+    from dia.extraction.llm import build_llm, llm_client_config
+    from dia.extraction.propositions import Proposer
+    from dia.naming import REGION, Bucket, Names
+    from dia.pipeline.batch_stage import BATCH_TIMEOUT_HOURS, run_batch_stage
+    from dia.pipeline.output_reader import read_chunk_output
+    from dia.pipeline.propositions_batch import propositions_spec
+    from dia.pipeline.run_options import RunOptions
+    from dia.pipeline_ledger import DynamoLedger
+    from dia.runtime_config import RuntimeConfig
+    from dia.sources.gats_sidecars import SOURCE_NAME
+    from dia.writers import S3OutputWriter
+
+    name_of: Names = Names(detect_environment())
+    graph_raw: str = name_of(Bucket.GRAPH_RAW)
+    typer.echo(f"Chunks:    s3://{name_of(Bucket.CHUNKS)}/{SOURCE_NAME}/")
+    typer.echo(f"Ledger:    {name_of('pipeline-ledger')} (the real table)")
+    typer.echo(f"Output:    s3://{graph_raw}/propositions/{SOURCE_NAME}/")
+    typer.echo(f"Model:     {config.extraction_model} (Bedrock batch jobs, collected on a later run)")
+
+    try:
+        s3 = boto3.client("s3", region_name=REGION)
+        runtime: RuntimeConfig = RuntimeConfig.load(name_of)
+        proposer = Proposer(
+            build_llm(
+                config, boto3.client("bedrock-runtime", region_name=config.region, config=llm_client_config(config))
+            ),
+            config,
+        )
+        batch = BedrockBatch(
+            boto3.client("bedrock", region_name=config.region),
+            s3,
+            config,
+            BatchSettings(
+                role_arn=runtime.batch_role_arn,
+                bucket=name_of(Bucket.BATCH),
+                key_prefix=f"propositions/{SOURCE_NAME}",
+                job_name_prefix=f"dia-propositions-{name_of.phase}",
+                timeout_hours=BATCH_TIMEOUT_HOURS,
+            ),
+        )
+        ledger = DynamoLedger.from_names(name_of)
+        chunk_records = ledger.records(SOURCE_NAME, Stage.CHUNK)
+    except (ClientError, BotoCoreError) as e:
+        typer.echo(f"Error: could not start the run: {e}")
+        raise typer.Exit(code=1) from None
+
+    try:
+        summary: BatchRunSummary = run_batch_stage(
+            spec=propositions_spec(proposer, lambda location: read_chunk_output(location, s3)),
+            source=SOURCE_NAME,
+            upstream_records=chunk_records,
+            ledger=ledger,
+            writer=S3OutputWriter(graph_raw, s3, prefix="propositions"),
+            output_root=f"s3://{graph_raw}/propositions",
+            batch=batch,
+            fingerprint=proposer.fingerprint,
+            code_version=__version__,
+            options=RunOptions(
+                limit=limit, retry_failed=retry_failed, departments=tuple(departments) if departments else None
+            ),
+        )
+    except (ClientError, BotoCoreError, OSError, BatchError) as e:
+        typer.echo(f"Error: {e}")
+        typer.echo("The run stopped. Documents recorded before the error stay recorded.")
+        raise typer.Exit(code=1) from None
+
+    typer.echo("")
+    _print_batch_summary(summary, "chunk")
 
 
 def _run_propositions_here(
@@ -1255,6 +1421,128 @@ def _print_propositions_estimate(estimate: PropositionsEstimate) -> None:
         "\nRough figures: about 4 characters a token, the model's on-demand list price, and an output a guessed "
         "share of the input. Chunks already in ./cache/llm/ would cost nothing. A real run gives the true numbers."
     )
+
+
+def _print_batch_summary(summary: BatchRunSummary, upstream: str) -> None:
+    """Print what a batch run did: the jobs it collected, and the job it submitted."""
+    typer.echo("Documents")
+    for label, value in (
+        (f"done by the {upstream} stage", summary.upstream_done),
+        (f"no {upstream} output", summary.no_upstream_output),
+        ("already done, failed or submitted", summary.already_done),
+        ("other departments", summary.other_department),
+    ):
+        typer.echo(_format_summary_line(label, value))
+    typer.echo("\nEarlier jobs")
+    for label, value in (
+        ("collected", summary.jobs_finished),
+        ("documents written", summary.collected),
+        ("still running", summary.jobs_running),
+        ("documents waiting for them", summary.waiting),
+        ("ended without answers", len(summary.jobs_failed)),
+        ("documents changed since submitted", summary.stale),
+    ):
+        typer.echo(_format_summary_line(label, value))
+    typer.echo("\nNew job")
+    for label, value in (
+        ("documents put in", summary.submitted),
+        ("requests (one per chunk)", summary.records),
+        ("padding added", summary.padding),
+        (f"{upstream} output missing", len(summary.upstream_missing)),
+    ):
+        typer.echo(_format_summary_line(label, value))
+    if summary.job:
+        typer.echo(f"  job: {summary.job}")
+    for arn, status, message in summary.jobs_failed:
+        typer.echo(f"\nA job ended {status} and its documents will be submitted again: {arn}")
+        if message:
+            typer.echo(f"  {message}")
+    if summary.failed:
+        typer.echo("\nFailed (skipped until the document changes or --retry-failed):")
+        for key, reason in summary.failed[:10]:
+            typer.echo(f"  {key}: {reason}")
+        if len(summary.failed) > 10:
+            typer.echo(f"  ... and {len(summary.failed) - 10} more")
+    if summary.upstream_missing:
+        typer.echo(f"\n{upstream.capitalize()} output missing or at another version (run the {upstream} stage again):")
+        for key in summary.upstream_missing[:10]:
+            typer.echo(f"  {key}")
+    if summary.job or summary.jobs_running:
+        typer.echo("\nRun this command again later to collect the answers.")
+
+
+@pipeline_batch_app.command("jobs")
+def pipeline_batch_jobs(
+    source: Annotated[
+        str,
+        typer.Option(
+            "--source", "-s", callback=_check_graph_source, help="A graph source's key, such as gats_business_cases."
+        ),
+    ] = "gats_business_cases",
+    stage: Annotated[
+        Stage | None, typer.Option("--stage", help="Only this stage: propositions or topics. The default is both.")
+    ] = None,
+) -> None:
+    """List the batch jobs the ledger has documents submitted to, and where each one is.
+
+    Read-only. Reads the real ledger table and asks Bedrock about each job, with your credentials.
+    """
+    import boto3
+    from botocore.exceptions import BotoCoreError, ClientError
+
+    from dia.cli_helpers import current_names
+    from dia.config import ExtractionConfig
+    from dia.extraction.batch import BatchError, BatchSettings, BedrockBatch, JobRef
+    from dia.naming import REGION, Bucket
+    from dia.pipeline_ledger import DynamoLedger, Status
+
+    stages: list[Stage] = [stage] if stage else [Stage.PROPOSITIONS, Stage.TOPICS]
+    if any(s not in (Stage.PROPOSITIONS, Stage.TOPICS) for s in stages):
+        raise typer.BadParameter("only propositions and topics use batch jobs.", param_hint="--stage")
+
+    names = current_names()
+    ledger = DynamoLedger.from_names(names)
+    batch = BedrockBatch(
+        boto3.client("bedrock", region_name=REGION),
+        boto3.client("s3", region_name=REGION),
+        ExtractionConfig(),
+        BatchSettings("unused", names(Bucket.BATCH), "unused", "unused"),
+    )
+    typer.echo(f"Table:  {names('pipeline-ledger')}")
+    typer.echo(f"Source: {source}")
+    now = datetime.now(tz=UTC)
+    found = 0
+    for each in stages:
+        jobs: dict[str, list[LedgerRecord]] = {}
+        for record in ledger.records(source, each):
+            if record.status is Status.SUBMITTED and record.job_arn:
+                jobs.setdefault(record.job_arn, []).append(record)
+        for arn, records in sorted(jobs.items(), key=lambda item: min(r.recorded_at for r in item[1])):
+            found += 1
+            job = JobRef(arn, str(records[0].manifest_key))
+            try:
+                status = batch.status(job).bedrock_status
+                requests, padding = batch.job_size(job)
+                size = f"{requests} requests, {padding} padding"
+            except (ClientError, BotoCoreError, BatchError) as e:
+                status, size = "unknown", f"({e.__class__.__name__})"
+            age = now - min(r.recorded_at for r in records)
+            typer.echo(f"\n{each.value}  {status}")
+            typer.echo(f"  {len(records)} documents, {size}, submitted {_format_age(age)} ago")
+            typer.echo(f"  {arn}")
+    if not found:
+        typer.echo("\nNo documents are submitted to a batch job.")
+
+
+def _format_age(age: timedelta) -> str:
+    """A duration as hours and minutes, or days and hours once it is over a day."""
+    minutes = int(age.total_seconds() // 60)
+    if minutes < 60:
+        return f"{minutes} minutes"
+    hours, minutes = divmod(minutes, 60)
+    if hours < 24:
+        return f"{hours} h {minutes} min"
+    return f"{hours // 24} days {hours % 24} h"
 
 
 def _print_propositions_summary(summary: PropositionsRunSummary) -> None:
