@@ -1135,11 +1135,11 @@ def _run_propositions_here(
         extract: PropositionExtractor | None = None
         if not estimate:
             extract = PropositionExtractor(
-                build_llm(
+                llm=build_llm(
                     config,
                     boto3.client("bedrock-runtime", region_name=config.region, config=llm_client_config(config)),
                 ),
-                config,
+                config=config,
             )
         chunk_records: list[LedgerRecord]
         if input_from is UpstreamInput.S3:

@@ -257,7 +257,14 @@ def run_propositions_stage(
     """
     summary = PropositionsRunSummary()
     todo, with_output = _find_pending(source, chunk_records, ledger, options, summary)
-    out = _Output(source, ledger, writer, output_root, fingerprint, code_version)
+    out = _Output(
+        source=source,
+        ledger=ledger,
+        writer=writer,
+        output_root=output_root,
+        fingerprint=fingerprint,
+        code_version=code_version,
+    )
 
     for chunk_output in _read_pending(todo, with_output, read_output, options, summary):
         _extract_document(out, chunk_output, extract, summary)

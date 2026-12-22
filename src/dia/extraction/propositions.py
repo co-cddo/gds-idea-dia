@@ -63,7 +63,7 @@ class PropositionExtractor:
         prompt_template: The prompt. It is part of `fingerprint`.
     """
 
-    def __init__(self, llm: LLM, config: ExtractionConfig, prompt_template: str = PROMPT_TEMPLATE) -> None:
+    def __init__(self, *, llm: LLM, config: ExtractionConfig, prompt_template: str = PROMPT_TEMPLATE) -> None:
         self._fingerprint: str = config.fingerprint(prompt_template)
         self._extractor = LLMPropositionExtractor(
             llm=LLMCache(llm=llm, enable_cache=config.enable_cache),

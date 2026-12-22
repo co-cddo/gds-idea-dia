@@ -65,7 +65,7 @@ def _answer_by_chunk(prompt: str) -> str:
 
 def _extractor(answer=_answer_by_chunk, **config) -> tuple[PropositionExtractor, FakeLLM]:
     llm = FakeLLM(answer)
-    return PropositionExtractor(llm, ExtractionConfig(enable_cache=False, **config)), llm
+    return PropositionExtractor(llm=llm, config=ExtractionConfig(enable_cache=False, **config)), llm
 
 
 class TestPropose:
@@ -139,7 +139,7 @@ class TestCache:
     def test_asking_again_for_the_same_chunk_does_not_call_the_model(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
         llm = FakeLLM(_answer_by_chunk)
-        extractor = PropositionExtractor(llm, ExtractionConfig(enable_cache=True))
+        extractor = PropositionExtractor(llm=llm, config=ExtractionConfig(enable_cache=True))
 
         first = extractor(_nodes("Alpha text."))
         second = extractor(_nodes("Alpha text."))
@@ -164,8 +164,8 @@ class TestFingerprint:
         config = ExtractionConfig(enable_cache=False)
 
         assert (
-            PropositionExtractor(FakeLLM(_answer_by_chunk), config).fingerprint
+            PropositionExtractor(llm=FakeLLM(_answer_by_chunk), config=config).fingerprint
             != PropositionExtractor(
-                FakeLLM(_answer_by_chunk), config, prompt_template="Other {text} {source_info}"
+                llm=FakeLLM(_answer_by_chunk), config=config, prompt_template="Other {text} {source_info}"
             ).fingerprint
         )
