@@ -245,6 +245,7 @@ def _runtime_config():
         subnet_ids=["subnet-1"],
         security_group_id="sg-123",
         log_group="/dia-task-dev",
+        batch_role_arn="arn:aws:iam::111122223333:role/dia-batch-inference-dev",
     )
 
 

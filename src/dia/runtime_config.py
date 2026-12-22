@@ -51,6 +51,9 @@ class RuntimeConfig(BaseModel):
     subnet_ids: list[str] = Field(min_length=1, description="Private subnets that tasks run in.")
     security_group_id: str = Field(min_length=1, description="Security group attached to tasks.")
     log_group: str = Field(min_length=1, description="CloudWatch log group that tasks write to.")
+    batch_role_arn: str = Field(
+        min_length=1, description="Role Bedrock assumes to read and write the batch bucket during a batch job."
+    )
     cross_account_role_arn: str | None = Field(
         default=None,
         description=(
