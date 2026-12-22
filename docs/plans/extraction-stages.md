@@ -207,11 +207,14 @@ go in the handover. Status on 21 December 2026:
      Nothing read-only proves a permission to create a job.
 6. **13d, `propositions --remote`. Built (PR 109).** `dia.pipeline.batch_stage`, `Proposer.render` and `parse`,
    `dia pipeline batch jobs`. See "What `--remote` needs". *Real run still to do.*
-7. **14b, `topics --remote`**, reusing `dia.extraction.batch`.
+7. **14b, `topics --remote`. Built (PR 110).** A second `BatchStageSpec` (`dia.pipeline.topics_batch`) for the same
+   runner, with `Topicer.render`, `parse` and `count`. *Real run still to do.*
 
 ## What `--remote` needs
 
-`dia pipeline propositions --remote` is built (13d, PR 109). `topics --remote` (14b) is not. For propositions:
+`dia pipeline propositions --remote` (13d, PR 109) and `dia pipeline topics --remote` (14b, PR 110) are built. Both
+use `dia.pipeline.batch_stage` and differ only in their spec. The details below are for propositions, and the notes
+after them say what differs for topics:
 
 - **How it runs.** `--remote [--limit N] [--departments] [--model] [--retry-failed] [--yes] [--no-wait]` confirms (always in
   production, and in dev unless there is a `--limit`), then starts a task that runs the same command. Inside a task the
@@ -240,8 +243,16 @@ What is still needed before a real run, in order:
    text records no output location.
 3. A real batch job with `scripts/check_batch_access.py --wait`, for Sonnet 4.6 and Opus 5.
 4. Then `dia pipeline propositions --remote --limit 10`, `dia pipeline batch jobs`, and the same command again later.
-5. Topics (14b): the same wiring with its own spec (`Topicer.render` and `parse`, using the toolkit's `format_text` and
-   `format_list` and `parse_extracted_topics`), reading propositions, writing `topics/{source}/`.
+5. Topics, once propositions works: `dia pipeline topics --remote --limit 10`, with the same checks. Run propositions
+   to the end first, because topics only takes documents the propositions stage has done.
+
+**What differs for topics.** It reads the propositions stage's records and its output in `graph-raw`
+(`propositions/{source}/`), and writes `topics/{source}/{key}.json`. `Topicer.render` fills the prompt as the toolkit
+does (`format_text` of the chunk's propositions, or its own text if it has none; the source's entity classifications,
+one per line; no preferred topics), and `Topicer.parse` is the toolkit's `parse_extracted_topics`. A document with no
+topic in any answer is failed with "no topics". Jobs are in `topics/{source}/` in the batch bucket and are named
+`dia-topics-{phase}-...`. The topics prompt is about 3,700 tokens and goes with every chunk, so the input is the larger
+part of its cost, and the output-size guess (the answer is as long as the input) is untested.
 
 ## To check
 
