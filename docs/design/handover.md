@@ -11,8 +11,9 @@ facts that are not obvious from the code.
 
 ## 1. Where things stand
 
-State on 16 December 2026. The text stage (step 10) is on `dev`, with the extractor fix and the deletions of the
-first-build text pipeline. The chunk stage's slices 1, 2 and 4 are draft PRs, stacked on each other (below). Check `gh pr list` and
+State on 18 December 2026. The text stage (step 10) and the chunk stage's slices 1, 2 and 4 are on `dev`
+(the three chunk PRs, #100, #101 and #103, were stacked, so `dev` has one squash commit, #100). Neither
+stage has been run as a task. Steps 13, 14 and 11 are planned, not built (section 2.5). Check `gh pr list` and
 `git log origin/dev` before relying on any of this.
 
 **Built, and run for real in dev**
@@ -284,7 +285,7 @@ first-build text pipeline. The chunk stage's slices 1, 2 and 4 are draft PRs, st
     two columns beside each other (read in the PDF's own order); scanned PDFs (they have no text and
     fail as "no text extracted").
 
-- **The chunk stage, slices 1, 2 and 4 (`dia pipeline chunk`, step 12; draft PRs).** Planned in
+- **The chunk stage, slices 1, 2 and 4 (`dia pipeline chunk`, step 12; on `dev` since #100, which holds #101 and #103).** Planned in
   `docs/plans/chunk-stage.md` (slice 3, batch, is deferred to #102). Built and tested with fakes, **not yet run
   against real Bedrock**: the first real run (`dia pipeline text --limit 2`, then `dia pipeline chunk --limit 2
   --input local`) is still to do and its numbers belong here. What exists:
@@ -354,13 +355,20 @@ and source went with the chunk stage (`dia.chunking.nodes` and `dia.pipeline.out
 
 ## 2. What to do next
 
-Follow section 7 of the spec. Steps 1 to 10 are done, except step 10's real run as a task; step 12's first
-slice is in review. In order:
+Follow section 7 of the spec. Steps 1 to 10 and 12 are built, but the text and chunk stages have not been
+run as tasks, and the chunk stage has not been run against real Bedrock. In order:
 
 ### 2.1 Open PRs
 
-Land the chunk stage's PRs in order (#100, then #101, then slice 4), then close #53. If the AI reviewer should look again at a PR after a
-push, remove and re-add the `ai-review` label.
+None for the pipeline. If the AI reviewer should look again at a PR after a push, remove and re-add the
+`ai-review` label.
+
+### 2.1a The first real runs of text and chunk
+
+Before building on the chunk output, run both for real (sections 2.3 and the chunk stage's "To check before
+the first remote run" in `docs/plans/chunk-stage.md`): text `--remote --limit 10`, then locally
+`dia pipeline chunk --estimate`, `chunk --limit 2 --input local`, then `chunk --remote --limit 10`. Record
+the real time per document and cost here and compare them with the constants in `dia.chunking.embedder`.
 
 ### 2.2 Choose the trial's documents
 
@@ -372,7 +380,8 @@ dates, 2027), so `--limit 10` is about 1 to 3 cases, not 10. Options, simplest f
 3. **Choose by export**: only documents from the newer export, whose date is the submit date (no future
    dates). It means passing the export's information to the stage, which today does not know about exports.
 
-Recommendation: 1 for the first run, then 2 for the trial the agent is asked about. Needs a decision.
+**Decided (18 December):** 1 for the first run, then 2 as a cap per `spend_id`, a small PR before the trial the
+agent is asked about. Not built.
 
 ### 2.3 The trial as a task, in dev
 
@@ -400,18 +409,24 @@ PDF and Word); it also needs prod deploy access (section 4).
 
 ### 2.5 The next steps of the build plan
 
-5. **Step 11, Powertools logging and metrics** (spec 3.9), added to the text stage first. The fields
-   (`run_id`, `phase`, `stage`, `source`, `doc_key`, `event`, `outcome`, `duration_ms`, `error_type`,
-   `code_version`), the metrics (processed, failed, skipped per stage and source) and a summary file written
-   next to each run's output. Today a run only prints its summary and uses plain `logging`. Check the
-   dependency fits the task image.
-6. **Step 12, the chunk stage,** in slices (`docs/plans/chunk-stage.md`): (1) a local run, built, with its real run
+5. **Step 12, the chunk stage,** in slices (`docs/plans/chunk-stage.md`): (1) a local run, built, with its real run
    still to do; (2) built, not yet run: remote runs, embedding on demand (the `chunks` bucket, permission to call
    the model, `--remote`); (3) deferred: Bedrock batch embeddings (#102), only if the numbers from the real runs
    say on-demand is too slow or too dear; (4) built: `--estimate`, long windows cut for the
-   model, `--departments`. The real runs are still to do (section 1).
-7. **Steps 13 and 14, propositions and topics:** Bedrock batch inference through the toolkit's batch
-   extractors, driven directly (spec 3.1), padded to 100 records.
+   model, `--departments`. The real runs are still to do (section 2.1a).
+6. **Steps 13 and 14, propositions and topics** (`docs/plans/extraction-stages.md`). Bedrock batch jobs that
+   **submit and exit**: a batch job can take more than a day, so a `--remote` run collects the results of earlier
+   jobs, submits new ones and exits, and the ledger's new `submitted` status remembers each job. The toolkit's
+   batch extractors cannot be used as they are (one blocking call, no job ID, and they ignore our model below 100
+   records), so `dia.batch` is ours and reuses the toolkit's request and output helpers. Slices, in order: 13a
+   propositions local, 14a topics local, 13b `dia.batch`, 13c infrastructure (task role batch permissions,
+   `iam:PassRole`), 13d `propositions --remote`, 14b `topics --remote`. Outputs go in `graph-raw` under
+   `propositions/` and `topics/`. The local stages come first so the trial runs end to end on a laptop sooner.
+7. **Step 11, logging, metric filters and run summaries** (`docs/plans/observability.md`), **after steps 13 and 14**,
+   wired into all four stages in one PR. Powertools `Logger` only: metrics are CloudWatch metric filters on the
+   per-document outcome lines, because Powertools Metrics writes EMF, which the task's `awslogs` driver does not
+   turn into metrics. Until then the new stages use plain `logging` and a printed summary, and the numbers of the
+   first real runs are copied here by hand.
 8. **Step 15, validate:** pure Python; port the old repo's `topic_reconciliation.py` and
    `post_processing.py` (reconciliation works per file).
 9. **Step 16, embed and load,** written as a new version of each document. Needs the `aoss` permission and
@@ -614,7 +629,8 @@ changes, so any output made before #90 stays as it was.
 
 ## 3. Open PRs, branches and issues
 
-**Open PRs.** The chunk stage's slices (step 12): #100 (1), #101 (2), and slice 4 on top of #101. #53 (the chunking draft) can be closed: see below.
+**Open PRs.** None for the pipeline apart from #53 (the chunking draft), which is to be closed: see below.
+Merged for step 12 (stacked, so `dev` has one squash commit): #100 (slice 1), #101 (slice 2), #103 (slice 4).
 Merged for step 10: #93 (removes the first-build text pipeline), #91 (reading a source), #94 (the text stage and `dia pipeline text`; it replaces #92 and #89, which
 were merged into the stack branches by mistake and reverted) and #90 (extractors: each table once, in reading
 order).
@@ -695,7 +711,9 @@ what you don't need.
   removes the old code it replaces, rather than one large deletion at the end.
 - **Stacked PRs and squash merges.** Merges to `dev` are squashes, so after the lower PR of a stack merges, its
   commits are not in `dev`'s history. Change the next PR's base to `dev` and merge `dev` into its branch (no
-  force-push), or the PR shows the lower PR's commits again.
+  force-push), or the PR shows the lower PR's commits again. The reverse also happens: merging an upper PR into
+  the lower PR's branch (as #101 and #103 were) puts it inside the lower PR's squash commit, with no commit of
+  its own on `dev`. Merge the lowest PR first, retarget the next to `dev`, and repeat.
 - **Scope is GATS business cases first.** Other sources follow with the same approach.
 - **AI review.** Add the `ai-review` label for an advisory review from
   `gds-idea-ai-reviewer[bot]`. It is non-blocking, and no label means no run and no
