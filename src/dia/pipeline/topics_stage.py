@@ -232,7 +232,7 @@ def run_topics_stage(
         ledger: This stage's ledger for the run (see `open_ledger`).
         writer: Where outputs go. It is given `{source}/{document key}.json`.
         output_root: Prefix of the output location recorded in the ledger.
-        extract: Gives each chunk's topic collection, in order (a `dia.extraction.topics.Topicer`). Raises
+        extract: Gives each chunk's topic collection, in order (a `dia.extraction.topics.ChunkTopicExtractor`). Raises
             `DocumentExtractionError` for a chunk the model rejects, which fails that document; anything
             else it raises stops the run.
         fingerprint: Of the model settings, prompt and classifications `extract` uses, recorded in each output.

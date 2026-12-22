@@ -11,7 +11,7 @@ from pydantic import PrivateAttr
 from dia.config import ExtractionConfig
 from dia.extraction.errors import DocumentExtractionError
 from dia.extraction.propositions import PROPOSITIONS_METADATA_KEY
-from dia.extraction.topics import PROMPT_TEMPLATE, TOPICS_METADATA_KEY, Topicer
+from dia.extraction.topics import PROMPT_TEMPLATE, TOPICS_METADATA_KEY, ChunkTopicExtractor
 
 CLASSIFICATIONS = ["Government Departments", "Programme", "Spend ID"]
 
@@ -64,16 +64,18 @@ def _node(text: str, propositions: list[str] | None = None) -> TextNode:
     return TextNode(text=text, metadata=metadata)
 
 
-def _topicer(answer=lambda prompt: ANSWER, **config) -> tuple[Topicer, FakeLLM]:
+def _extractor(answer=lambda prompt: ANSWER, **config) -> tuple[ChunkTopicExtractor, FakeLLM]:
     llm = FakeLLM(answer)
-    return Topicer(llm, ExtractionConfig(enable_cache=False, **config), CLASSIFICATIONS), llm
+    return ChunkTopicExtractor(
+        llm=llm, config=ExtractionConfig(enable_cache=False, **config), entity_classifications=CLASSIFICATIONS
+    ), llm
 
 
 class TestExtract:
     def test_each_chunk_gets_a_topic_collection_the_toolkit_can_read(self):
-        topicer, _ = _topicer()
+        extractor, _ = _extractor()
 
-        (collection,) = topicer([_node("Chunk.", ["Title", "HMRC funds the Digital Programme."])])
+        (collection,) = extractor([_node("Chunk.", ["Title", "HMRC funds the Digital Programme."])])
 
         (topic,) = TopicCollection.model_validate(collection).topics
         assert topic.value == "Programme funding"
@@ -88,38 +90,38 @@ class TestExtract:
         def answer(prompt: str) -> str:
             return ANSWER.replace("Programme funding", "Topic of " + ("ZZONE" if "ZZONE" in prompt else "ZZTWO"))
 
-        topicer, _ = _topicer(answer=answer, extraction_num_threads_per_worker=2)
+        extractor, _ = _extractor(answer=answer, extraction_num_threads_per_worker=2)
 
-        result = topicer([_node("a", ["ZZONE."]), _node("b", ["ZZTWO."])])
+        result = extractor([_node("a", ["ZZONE."]), _node("b", ["ZZTWO."])])
 
         assert [r["topics"][0]["value"] for r in result] == ["Topic of ZZONE", "Topic of ZZTWO"]
 
     def test_the_prompt_carries_the_propositions_and_the_classifications(self):
-        topicer, llm = _topicer()
+        extractor, llm = _extractor()
 
-        topicer([_node("The chunk text.", ["Title", "HMRC funds it."])])
+        extractor([_node("The chunk text.", ["Title", "HMRC funds it."])])
 
         assert "HMRC funds it." in llm.prompts[0]
         assert "Programme" in llm.prompts[0] and "Spend ID" in llm.prompts[0]
 
     def test_a_chunk_with_no_propositions_is_read_from_its_own_text(self):
-        topicer, llm = _topicer()
+        extractor, llm = _extractor()
 
-        topicer([_node("The chunk text.", [])])
+        extractor([_node("The chunk text.", [])])
 
         assert "The chunk text." in llm.prompts[0]
 
     def test_an_answer_with_no_topics_gives_an_empty_collection(self):
-        topicer, _ = _topicer(answer=lambda prompt: "nothing useful")
+        extractor, _ = _extractor(answer=lambda prompt: "nothing useful")
 
-        (collection,) = topicer([_node("a", ["x."])])
+        (collection,) = extractor([_node("a", ["x."])])
 
         assert not collection["topics"] or all(not t["entities"] for t in collection["topics"])
 
     def test_no_chunks_make_no_call(self):
-        topicer, llm = _topicer()
+        extractor, llm = _extractor()
 
-        assert topicer([]) == []
+        assert extractor([]) == []
         assert llm.prompts == []
 
     def test_the_result_is_kept_under_the_key_the_toolkit_reads(self):
@@ -135,22 +137,25 @@ class TestErrors:
         return answer
 
     def test_a_text_the_model_rejects_fails_the_document(self):
-        topicer, _ = _topicer(answer=self._raises("ValidationException"))
+        extractor, _ = _extractor(answer=self._raises("ValidationException"))
 
         with pytest.raises(DocumentExtractionError, match="nope"):
-            topicer([_node("a", ["x."])])
+            extractor([_node("a", ["x."])])
 
     def test_any_other_model_error_is_not_hidden(self):
-        topicer, _ = _topicer(answer=self._raises("ThrottlingException"))
+        extractor, _ = _extractor(answer=self._raises("ThrottlingException"))
 
         with pytest.raises(ModelError):
-            topicer([_node("a", ["x."])])
+            extractor([_node("a", ["x."])])
 
 
 class TestFingerprint:
     def _fingerprint(self, classifications=CLASSIFICATIONS, prompt=PROMPT_TEMPLATE):
-        return Topicer(
-            FakeLLM(lambda p: ANSWER), ExtractionConfig(enable_cache=False), classifications, prompt
+        return ChunkTopicExtractor(
+            llm=FakeLLM(lambda p: ANSWER),
+            config=ExtractionConfig(enable_cache=False),
+            entity_classifications=classifications,
+            prompt_template=prompt,
         ).fingerprint
 
     def test_it_follows_the_prompt(self):
@@ -167,9 +172,11 @@ class TestCache:
     def test_asking_again_for_the_same_chunk_does_not_call_the_model(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
         llm = FakeLLM(lambda prompt: ANSWER)
-        topicer = Topicer(llm, ExtractionConfig(enable_cache=True), CLASSIFICATIONS)
+        extractor = ChunkTopicExtractor(
+            llm=llm, config=ExtractionConfig(enable_cache=True), entity_classifications=CLASSIFICATIONS
+        )
 
-        topicer([_node("a", ["x."])])
-        topicer([_node("a", ["x."])])
+        extractor([_node("a", ["x."])])
+        extractor([_node("a", ["x."])])
 
         assert len(llm.prompts) == 1

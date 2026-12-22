@@ -60,8 +60,8 @@ def _propositions_output(key: str, department: str = "HMRC") -> dict:
     )
 
 
-class FakeTopicer:
-    """Stands in for `Topicer`: one topic per chunk, or the error set on the class."""
+class FakeExtractor:
+    """Stands in for `ChunkTopicExtractor`: one topic per chunk, or the error set on the class."""
 
     fingerprint = "fp-test"
     calls = 0
@@ -69,12 +69,12 @@ class FakeTopicer:
     error: Exception | None = None
 
     def __init__(self, llm, config, entity_classifications):
-        FakeTopicer.classifications = list(entity_classifications)
+        FakeExtractor.classifications = list(entity_classifications)
 
     def __call__(self, nodes):
-        FakeTopicer.calls += len(nodes)
-        if FakeTopicer.error:
-            raise FakeTopicer.error
+        FakeExtractor.calls += len(nodes)
+        if FakeExtractor.error:
+            raise FakeExtractor.error
         return [{"topics": [{"value": f"topic of {n.text}", "entities": []}]} for n in nodes]
 
 
@@ -82,9 +82,9 @@ class FakeTopicer:
 def _fakes(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv(ECS_MARKER, raising=False)
-    FakeTopicer.calls, FakeTopicer.error, FakeTopicer.classifications = 0, None, []
+    FakeExtractor.calls, FakeExtractor.error, FakeExtractor.classifications = 0, None, []
     with (
-        patch("dia.extraction.topics.Topicer", FakeTopicer),
+        patch("dia.extraction.topics.ChunkTopicExtractor", FakeExtractor),
         patch("dia.extraction.llm.build_llm", return_value=object()),
         patch("dia.cli_helpers.detect_environment", return_value=DEV),
     ):
@@ -135,7 +135,7 @@ def test_the_model_is_told_the_classifications_of_the_sources_document_type(loca
 
     _run("--limit", "1", "--input", "local")
 
-    assert FakeTopicer.classifications == DocumentType.BUSINESS_CASE.entity_classifications
+    assert FakeExtractor.classifications == DocumentType.BUSINESS_CASE.entity_classifications
 
 
 def test_the_ledger_is_opened_for_a_local_run_of_this_stage(local_propositions, topics_ledger):
@@ -148,16 +148,16 @@ def test_the_ledger_is_opened_for_a_local_run_of_this_stage(local_propositions, 
 
 def test_a_second_run_does_nothing(local_propositions, topics_ledger):
     _run("--limit", "2", "--input", "local")
-    FakeTopicer.calls = 0
+    FakeExtractor.calls = 0
 
     result = _run("--limit", "2", "--input", "local")
 
-    assert FakeTopicer.calls == 0
+    assert FakeExtractor.calls == 0
     assert re.search(r"already done:\s+2", _plain(result.output))
 
 
 def test_a_document_the_model_rejects_is_listed_as_failed(local_propositions, topics_ledger):
-    FakeTopicer.error = DocumentExtractionError("a chunk is over the limit")
+    FakeExtractor.error = DocumentExtractionError("a chunk is over the limit")
 
     result = _run("--limit", "1", "--input", "local")
 
@@ -167,7 +167,7 @@ def test_a_document_the_model_rejects_is_listed_as_failed(local_propositions, to
 
 
 def test_a_model_error_stops_the_run_with_exit_code_1(local_propositions, topics_ledger):
-    FakeTopicer.error = ModelError("throttled")
+    FakeExtractor.error = ModelError("throttled")
 
     result = _run("--limit", "2", "--input", "local")
 
@@ -180,7 +180,7 @@ def test_departments_are_passed_to_the_stage(local_propositions, topics_ledger):
     result = _run("--limit", "2", "--input", "local", "--departments", "Home Office")
 
     assert re.search(r"other departments:\s+2", _plain(result.output))
-    assert FakeTopicer.calls == 0
+    assert FakeExtractor.calls == 0
 
 
 def test_the_default_input_is_the_real_propositions_ledger(topics_ledger):
@@ -204,7 +204,7 @@ class TestEstimate:
         assert re.search(r"chunks \(one model call each\):\s+4", out)
         assert "cost (about)" in out
         build.assert_not_called()
-        assert FakeTopicer.calls == 0
+        assert FakeExtractor.calls == 0
         assert not Path("output/topics").exists()
         assert topics_ledger.records(SOURCE, Stage.TOPICS) == []
 

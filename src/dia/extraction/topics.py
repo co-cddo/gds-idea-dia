@@ -2,7 +2,7 @@
 
 Uses the graphrag-toolkit's own on-demand `TopicExtractor` and its parser, so a later batch job asks the
 model the same thing and the result has the shape its build step reads. It reads the chunk's propositions
-(`aws::graph::propositions`), and falls back to the chunk's own text when there are none. A `Topicer` takes
+(`aws::graph::propositions`), and falls back to the chunk's own text when there are none. A `ChunkTopicExtractor` takes
 a document's chunk nodes and gives back one topic collection per chunk, in order, as the dict the toolkit
 keeps under `aws::graph::topics`.
 
@@ -36,7 +36,7 @@ OUTPUT_TOKENS_PER_INPUT_TOKEN = 1.0
 propositions it reads, but nobody has measured it. The first real run replaces it."""
 
 
-class Topicer:
+class ChunkTopicExtractor:
     """Asks the model for topics, a few chunks at a time.
 
     Args:
@@ -50,6 +50,7 @@ class Topicer:
 
     def __init__(
         self,
+        *,
         llm: LLM,
         config: ExtractionConfig,
         entity_classifications: Sequence[str],
