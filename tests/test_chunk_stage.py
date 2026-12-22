@@ -2,18 +2,16 @@
 
 import hashlib
 import json
-from dataclasses import asdict
 
-import boto3
 import pytest
 from llama_index.core.schema import TextNode
-from moto import mock_aws
 
 from dia.chunking.embedder import DocumentEmbeddingError
 from dia.config import ChunkingConfig
-from dia.pipeline.chunk_stage import ChunkRunOptions, estimate_chunk_run, run_chunk_stage
+from dia.pipeline.chunk_stage import estimate_chunk_run, run_chunk_stage
 from dia.pipeline.models import TextExtractionOutput
-from dia.pipeline.text_reader import TextOutputMissingError, read_text_output
+from dia.pipeline.output_reader import OutputMissingError
+from dia.pipeline.run_options import RunOptions
 from dia.pipeline_ledger import LedgerRecord, LocalLedger, Stage, Status
 from dia.writers import InMemoryWriter
 
@@ -88,7 +86,7 @@ class World:
         try:
             return self.outputs[location]
         except KeyError:
-            raise TextOutputMissingError(location) from None
+            raise OutputMissingError(location) from None
 
 
 @pytest.fixture
@@ -119,7 +117,7 @@ def _run(world, ledger, writer, embedder=None, **options):
         embeddings_model=MODEL,
         code_version="chunk-1",
         read_output=world.read,
-        options=ChunkRunOptions(**options),
+        options=RunOptions(**options),
     )
 
 
@@ -188,11 +186,6 @@ def test_the_newest_document_goes_first_and_limit_counts_attempts(world, ledger,
 
     assert summary.done == 1
     assert list(writer.written) == [f"{SOURCE}/files/new.pdf.json"]
-
-
-def test_limit_must_be_at_least_one(world, ledger, writer):
-    with pytest.raises(ValueError, match="limit"):
-        ChunkRunOptions(limit=0)
 
 
 def test_failed_text_records_are_ignored(world, ledger, writer):
@@ -336,41 +329,6 @@ def test_the_same_text_gives_the_same_chunk_ids_on_a_new_run(world, ledger, writ
     assert ids(writer) == ids(other_writer)
 
 
-class TestReadTextOutput:
-    def test_reads_a_local_file(self, tmp_path):
-        path = tmp_path / "a.json"
-        path.write_text(json.dumps(asdict(_text("files/a.pdf"))))
-
-        assert read_text_output(str(path)) == _text("files/a.pdf")
-
-    def test_a_missing_local_file(self, tmp_path):
-        with pytest.raises(TextOutputMissingError):
-            read_text_output(str(tmp_path / "none.json"))
-
-    def test_reads_from_s3(self):
-        with mock_aws():
-            s3 = boto3.client("s3", region_name="eu-west-2")
-            s3.create_bucket(Bucket="out", CreateBucketConfiguration={"LocationConstraint": "eu-west-2"})
-            s3.put_object(Bucket="out", Key="src/files/a.pdf.json", Body=json.dumps(asdict(_text("files/a.pdf"))))
-
-            assert read_text_output("s3://out/src/files/a.pdf.json", s3) == _text("files/a.pdf")
-            with pytest.raises(TextOutputMissingError):
-                read_text_output("s3://out/src/none.json", s3)
-
-    def test_other_s3_errors_are_not_hidden(self):
-        from botocore.exceptions import ClientError
-
-        with mock_aws():
-            s3 = boto3.client("s3", region_name="eu-west-2")
-            with pytest.raises(ClientError):
-                read_text_output("s3://no-such-bucket/key.json", s3)
-
-
-def test_an_s3_location_needs_a_client():
-    with pytest.raises(ValueError, match="S3 client"):
-        read_text_output("s3://out/src/a.json")
-
-
 class TestEmbedding:
     """Each document's windows go to `embed` in one call, and nothing else does."""
 
@@ -465,10 +423,6 @@ class TestDepartments:
 
         assert (summary.attempted, summary.other_department) == (0, 1)
 
-    def test_an_empty_list_of_departments_is_refused(self):
-        with pytest.raises(ValueError, match="departments"):
-            ChunkRunOptions(departments=())
-
 
 class TestEstimate:
     def _estimate(self, world, ledger, config=CONFIG, **options):
@@ -478,7 +432,7 @@ class TestEstimate:
             ledger=ledger,
             config=config,
             read_output=world.read,
-            options=ChunkRunOptions(**options),
+            options=RunOptions(**options),
         )
 
     def test_it_counts_the_windows_a_run_would_embed(self, world, ledger, writer):

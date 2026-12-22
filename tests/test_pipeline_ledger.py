@@ -29,6 +29,12 @@ def _done(key="files/a.pdf", version=V1, *, source=SOURCE, stage=Stage.TEXT, out
     return LedgerRecord.done(source, stage, key, version, code_version="1.2.3", output_location=output)
 
 
+def _submitted(key="files/a.pdf", version=V1, *, stage=Stage.PROPOSITIONS, job="arn:job/1"):
+    return LedgerRecord.submitted(
+        SOURCE, stage, key, version, code_version="1.2.3", job_arn=job, manifest_key="propositions/job-1/manifest.json"
+    )
+
+
 def _failed(key="files/a.pdf", version=V1, *, stage=Stage.TEXT):
     return LedgerRecord.failed(SOURCE, stage, key, version, code_version="1.2.3", reason="no text found")
 
@@ -61,6 +67,53 @@ def ledger(request, tmp_path, table):
 
 
 # --- both ledgers ---
+
+
+def test_a_submitted_record_keeps_its_job_and_manifest(ledger):
+    ledger.record([_submitted()])
+
+    (found,) = ledger.records(SOURCE, Stage.PROPOSITIONS)
+
+    assert found.status is Status.SUBMITTED
+    assert (found.job_arn, found.manifest_key) == ("arn:job/1", "propositions/job-1/manifest.json")
+    assert (found.reason, found.output_location) == (None, None)
+
+
+def test_a_done_record_replaces_the_submitted_one_for_the_same_version(ledger):
+    ledger.record([_submitted()])
+    ledger.record([_done(stage=Stage.PROPOSITIONS)])
+
+    (found,) = ledger.records(SOURCE, Stage.PROPOSITIONS)
+
+    assert (found.status, found.job_arn) == (Status.DONE, None)
+
+
+def test_deleting_removes_only_the_records_named(ledger):
+    ledger.record([_submitted("files/a.pdf"), _submitted("files/b.pdf"), _submitted("files/a.pdf", V2)])
+
+    ledger.delete([_submitted("files/a.pdf")])
+
+    assert {(r.document_key, r.version) for r in ledger.records(SOURCE, Stage.PROPOSITIONS)} == {
+        ("files/b.pdf", V1),
+        ("files/a.pdf", V2),
+    }
+
+
+def test_deleting_a_record_that_is_not_there_is_not_an_error(ledger):
+    ledger.delete([_submitted()])
+    ledger.record([_submitted("files/b.pdf")])
+    ledger.delete([_submitted("files/a.pdf")])
+
+    assert [r.document_key for r in ledger.records(SOURCE, Stage.PROPOSITIONS)] == ["files/b.pdf"]
+
+
+def test_deleting_leaves_other_stages_alone(ledger):
+    ledger.record([_submitted(stage=Stage.PROPOSITIONS), _submitted(stage=Stage.TOPICS)])
+
+    ledger.delete([_submitted(stage=Stage.PROPOSITIONS)])
+
+    assert ledger.records(SOURCE, Stage.PROPOSITIONS) == []
+    assert len(ledger.records(SOURCE, Stage.TOPICS)) == 1
 
 
 def test_a_source_and_stage_with_nothing_recorded_has_no_records(ledger):
@@ -188,6 +241,41 @@ def test_a_failed_document_that_changed_is_pending_again_without_retry_failed():
 # --- records and versions ---
 
 
+def test_a_submitted_document_is_not_pending_even_when_retrying_failed():
+    records = [_submitted()]
+
+    assert pending({"files/a.pdf": V1}, records) == []
+    assert pending({"files/a.pdf": V1}, records, retry_failed=True) == []
+
+
+def test_a_submitted_document_that_changed_is_pending_again():
+    assert pending({"files/a.pdf": V2}, [_submitted(version=V1)]) == ["files/a.pdf"]
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"job_arn": "arn:job/1"},
+        {"manifest_key": "m"},
+    ],
+)
+def test_a_submitted_record_needs_both_a_job_and_a_manifest(fields):
+    with pytest.raises(ValueError, match="job ARN and a manifest key"):
+        LedgerRecord(SOURCE, Stage.PROPOSITIONS, "k", V1, Status.SUBMITTED, "1", **fields)
+
+
+def test_only_a_submitted_record_has_a_job_or_a_manifest():
+    with pytest.raises(ValueError, match="only a submitted record"):
+        LedgerRecord(SOURCE, Stage.TEXT, "k", V1, Status.DONE, "1", job_arn="arn:job/1", manifest_key="m")
+
+
+def test_a_submitted_record_has_no_reason():
+    with pytest.raises(ValueError, match="a submitted record has no reason"):
+        LedgerRecord(
+            SOURCE, Stage.PROPOSITIONS, "k", V1, Status.SUBMITTED, "1", reason="x", job_arn="a", manifest_key="m"
+        )
+
+
 def test_a_failed_record_needs_a_reason_and_a_done_record_has_none():
     with pytest.raises(ValueError, match="reason"):
         LedgerRecord(SOURCE, Stage.TEXT, "k", V1, Status.FAILED, "1")
@@ -268,3 +356,25 @@ def test_a_copy_for_one_stage_leaves_the_local_copy_of_another_alone(table, tmp_
 def test_ignoring_the_ledger_is_refused_for_a_remote_run(table, tmp_path):
     with pytest.raises(ValueError, match="local run"):
         open_ledger(SOURCE, Stage.TEXT, names=NAMES, remote=True, ignore_ledger=True, directory=tmp_path)
+
+
+class TestLatestDoneRecords:
+    def _record(self, key, version, status="done"):
+        if status == "done":
+            return LedgerRecord.done("src", Stage.TEXT, key, version, code_version="1", output_location="x")
+        return LedgerRecord.failed("src", Stage.TEXT, key, version, code_version="1", reason="bad")
+
+    def test_the_newest_version_of_each_document_wins(self):
+        from dia.pipeline_ledger import latest_done_records
+
+        records = [self._record("a", "2026-01-01T00:00:00Z"), self._record("a", "2026-02-01T00:00:00Z")]
+
+        assert latest_done_records(records)["a"].version == "2026-02-01T00:00:00Z"
+
+    def test_failed_records_are_ignored(self):
+        from dia.pipeline_ledger import latest_done_records
+
+        records = [self._record("a", "2026-01-01T00:00:00Z"), self._record("a", "2026-02-01T00:00:00Z", "failed")]
+
+        assert latest_done_records(records)["a"].version == "2026-01-01T00:00:00Z"
+        assert latest_done_records([records[1]]) == {}

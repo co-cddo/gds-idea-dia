@@ -261,6 +261,65 @@ def test_task_role_can_invoke_only_the_embedding_model(dev):
     )
 
 
+def _resources(statement: dict) -> list:
+    resources = statement["Resource"]
+    return resources if isinstance(resources, list) else [resources]
+
+
+def test_task_role_can_create_batch_jobs_only_on_the_approved_models(dev):
+    statement = _statement_with_sid(dev.template, "CreateBatchJobs")
+    resources = _resources(statement)
+
+    assert _actions(statement) == ["bedrock:CreateModelInvocationJob"]
+    assert f"arn:aws:bedrock:eu-west-2:{DEV.value}:model-invocation-job/*" in resources
+    assert f"arn:aws:bedrock:eu-west-2:{DEV.value}:inference-profile/eu.anthropic.claude-sonnet-4-6" in resources
+    assert f"arn:aws:bedrock:eu-west-2:{DEV.value}:inference-profile/eu.anthropic.claude-opus-5" in resources
+    assert "arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-4-6" in resources
+    assert "arn:aws:bedrock:*::foundation-model/anthropic.claude-opus-5" in resources
+    assert "arn:aws:bedrock:eu-west-2::foundation-model/anthropic.claude-sonnet-4-5-20250929-v1:0" in resources
+    assert len(resources) == 6
+
+
+def test_prod_task_role_gets_the_same_batch_permissions_for_its_own_account(prod):
+    statement = _statement_with_sid(prod.template, "ManageBatchJobs")
+
+    assert _resources(statement) == [f"arn:aws:bedrock:eu-west-2:{PROD.value}:model-invocation-job/*"]
+    assert _statement_with_sid(prod.template, "PassBatchRoleToBedrock") is not None
+
+
+def test_task_role_can_only_get_and_stop_jobs_in_this_account(dev):
+    statement = _statement_with_sid(dev.template, "ManageBatchJobs")
+
+    assert sorted(_actions(statement)) == ["bedrock:GetModelInvocationJob", "bedrock:StopModelInvocationJob"]
+    assert _resources(statement) == [f"arn:aws:bedrock:eu-west-2:{DEV.value}:model-invocation-job/*"]
+
+
+def test_task_role_can_hand_the_batch_role_to_bedrock_and_nothing_else(dev):
+    statement = _statement_with_sid(dev.template, "PassBatchRoleToBedrock")
+    storage = assertions.Template.from_stack(dev.stack.node.scope.node.find_child("Storage"))
+    (batch_role_id,) = [
+        lid
+        for lid, role in storage.find_resources("AWS::IAM::Role").items()
+        if role["Properties"].get("RoleName") == "dia-batch-inference-dev"
+    ]
+
+    assert _actions(statement) == ["iam:PassRole"]
+    assert "iam:PassedToService" in json.dumps(statement["Condition"])
+    assert statement["Condition"] == {"StringEquals": {"iam:PassedToService": "bedrock.amazonaws.com"}}
+    assert batch_role_id in json.dumps(statement["Resource"])
+
+
+def test_task_role_cannot_list_tag_or_invoke_models_for_batch(dev):
+    granted = {a for s in _statements(dev.template) for a in _actions(s)}
+
+    assert (
+        not {"bedrock:ListModelInvocationJobs", "bedrock:TagResource", "bedrock:InvokeModelWithResponseStream"}
+        & granted
+    )
+    invokes = [s for s in _statements(dev.template) if "bedrock:InvokeModel" in _actions(s)]
+    assert [s["Sid"] for s in invokes] == ["InvokeEmbeddingModel"]
+
+
 def test_task_role_can_use_neptune(dev):
     statement = _statement_with_sid(dev.template, "UseNeptune")
 
@@ -376,6 +435,13 @@ def test_runtime_config_parameter_holds_the_cluster_name_and_private_subnets(dev
     assert '"subnet-private-a"' in text
     assert '"subnet-private-b"' in text
     assert "subnet-isolated" not in text
+
+
+def test_runtime_config_parameter_holds_the_batch_role(dev):
+    (parameter,) = dev.template.find_resources("AWS::SSM::Parameter").values()
+
+    assert '"batch_role_arn"' in _parameter_json_text(dev)
+    assert "BatchInferenceRole" in json.dumps(parameter["Properties"]["Value"])
 
 
 def test_runtime_config_parameter_holds_the_cross_account_role_in_dev(dev):

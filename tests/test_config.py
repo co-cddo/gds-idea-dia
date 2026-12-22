@@ -3,7 +3,7 @@
 import pytest
 from pydantic import ValidationError
 
-from dia.config import ChunkingConfig, ExtractionConfig
+from dia.config import ApprovedModel, ChunkingConfig, ExtractionConfig
 
 # --- ChunkingConfig ---
 
@@ -131,3 +131,82 @@ class TestChunkingFingerprint:
 
     def test_the_embeddings_model_changes_the_fingerprint(self):
         assert ChunkingConfig().fingerprint(self.MODEL) != ChunkingConfig().fingerprint("cohere.embed-v4:0")
+
+
+class TestExtractionFingerprint:
+    PROMPT = "Extract propositions from {text}"
+
+    def test_same_settings_give_the_same_fingerprint(self):
+        assert ExtractionConfig().fingerprint(self.PROMPT) == ExtractionConfig().fingerprint(self.PROMPT)
+        assert len(ExtractionConfig().fingerprint(self.PROMPT)) == 8
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"extraction_model": "anthropic.claude-sonnet-4-5-20250929-v1:0"},
+            {"temperature": 0.5},
+            {"max_tokens": 1000},
+        ],
+    )
+    def test_any_model_setting_changes_the_fingerprint(self, change):
+        assert ExtractionConfig(**change).fingerprint(self.PROMPT) != ExtractionConfig().fingerprint(self.PROMPT)
+
+    def test_the_prompt_changes_the_fingerprint(self):
+        assert ExtractionConfig().fingerprint(self.PROMPT) != ExtractionConfig().fingerprint(self.PROMPT + " now")
+
+    def test_a_setting_that_does_not_change_the_answer_does_not_change_the_fingerprint(self):
+        assert ExtractionConfig(read_timeout=30).fingerprint(self.PROMPT) == ExtractionConfig().fingerprint(self.PROMPT)
+
+    def test_extra_prompt_inputs_change_the_fingerprint(self):
+        assert ExtractionConfig().fingerprint(self.PROMPT, "A", "B") != ExtractionConfig().fingerprint(self.PROMPT)
+
+    def test_the_order_of_prompt_inputs_changes_the_fingerprint(self):
+        assert ExtractionConfig().fingerprint(self.PROMPT, "A", "B") != ExtractionConfig().fingerprint(
+            self.PROMPT, "B", "A"
+        )
+
+
+OPUS = "eu.anthropic.claude-opus-5"
+
+
+class TestOpus:
+    def test_opus_5_is_an_approved_model(self):
+        assert ExtractionConfig(extraction_model=OPUS).extraction_model == OPUS
+
+    def test_a_model_that_ignores_temperature_says_so(self):
+        assert not ApprovedModel.OPUS_5.takes_temperature
+        assert ApprovedModel.SONNET_4_6.takes_temperature
+
+    def test_a_model_that_thinks_by_default_says_so(self):
+        assert ApprovedModel.OPUS_5.thinks_by_default
+        assert not ApprovedModel.SONNET_4_6.thinks_by_default
+
+    def test_a_temperature_does_not_change_the_fingerprint_of_a_model_that_ignores_it(self):
+        opus = ExtractionConfig(extraction_model=OPUS)
+
+        assert opus.fingerprint("p") == ExtractionConfig(extraction_model=OPUS, temperature=0.7).fingerprint("p")
+
+    def test_the_model_changes_the_fingerprint(self):
+        assert ExtractionConfig(extraction_model=OPUS).fingerprint("p") != ExtractionConfig().fingerprint("p")
+
+    def test_the_list_of_models_without_temperature_matches_llama_index(self):
+        from unittest.mock import MagicMock
+
+        from llama_index.llms.bedrock_converse import BedrockConverse
+
+        for model in ApprovedModel:
+            llm = BedrockConverse(model=model, client=MagicMock(), temperature=0.0, max_tokens=10)
+            sent = "temperature" in llm._get_all_kwargs()
+            assert sent == model.takes_temperature, model
+
+
+class TestRequestTemperature:
+    def test_a_model_that_takes_one_gets_it(self):
+        assert ExtractionConfig(temperature=0.2).request_temperature() == 0.2
+
+    def test_a_model_that_ignores_it_gets_none_whatever_is_set(self):
+        assert ExtractionConfig(extraction_model=OPUS, temperature=0.7).request_temperature() is None
+
+    def test_a_model_that_takes_one_needs_one_set(self):
+        with pytest.raises(ValueError, match="temperature"):
+            ExtractionConfig(temperature=None).request_temperature()
