@@ -66,7 +66,7 @@ class World:
             raise OutputMissingError(location) from None
 
 
-class Proposer:
+class FakeExtractor:
     """Fake model: one proposition per chunk named after its text, and a rejection for a chunk with `fail_on`."""
 
     def __init__(self, fail_on: str | None = None, empty: bool = False):
@@ -96,14 +96,14 @@ def writer():
     return InMemoryWriter()
 
 
-def _run(world, ledger, writer, proposer=None, **options):
+def _run(world, ledger, writer, extractor=None, **options):
     return run_propositions_stage(
         source=SOURCE,
         chunk_records=world.records,
         ledger=ledger,
         writer=writer,
         output_root="s3://graph-raw/propositions",
-        propose=proposer or Proposer(),
+        extract=extractor or FakeExtractor(),
         fingerprint=FINGERPRINT,
         code_version="prop-1",
         read_output=world.read,
@@ -183,11 +183,11 @@ class TestWhatIsPending:
     def test_a_document_already_done_is_not_asked_again(self, world, ledger, writer):
         world.add("files/a.pdf")
         _run(world, ledger, writer)
-        proposer = Proposer()
+        extractor = FakeExtractor()
 
-        summary = _run(world, ledger, writer, proposer)
+        summary = _run(world, ledger, writer, extractor)
 
-        assert (summary.already_done, summary.attempted, proposer.calls) == (1, 0, [])
+        assert (summary.already_done, summary.attempted, extractor.calls) == (1, 0, [])
 
     def test_a_new_version_is_done_again_and_the_old_record_stays(self, world, ledger, writer):
         world.add("files/a.pdf", OLD)
@@ -219,7 +219,7 @@ class TestWhatIsPending:
 
     def test_a_failed_document_is_skipped_until_retry_failed(self, world, ledger, writer):
         world.add("files/a.pdf")
-        _run(world, ledger, writer, Proposer(empty=True))
+        _run(world, ledger, writer, FakeExtractor(empty=True))
 
         skipped = _run(world, ledger, writer)
         retried = _run(world, ledger, writer, retry_failed=True)
@@ -259,7 +259,7 @@ class TestFailures:
         world.add("files/bad.pdf", NEW, texts=("BAD one.",))
         world.add("files/good.pdf", OLD)
 
-        summary = _run(world, ledger, writer, Proposer(fail_on="BAD"))
+        summary = _run(world, ledger, writer, FakeExtractor(fail_on="BAD"))
 
         assert (summary.done, summary.failed) == (1, [("files/bad.pdf", "a chunk is over the limit")])
         assert f"{SOURCE}/files/bad.pdf.json" not in writer.written
@@ -268,7 +268,7 @@ class TestFailures:
     def test_a_document_with_no_propositions_at_all_fails(self, world, ledger, writer):
         world.add("files/a.pdf")
 
-        summary = _run(world, ledger, writer, Proposer(empty=True))
+        summary = _run(world, ledger, writer, FakeExtractor(empty=True))
 
         assert summary.failed == [("files/a.pdf", "no propositions")]
         assert writer.written == {}
@@ -276,15 +276,15 @@ class TestFailures:
     def test_any_other_error_stops_the_run_and_records_nothing(self, world, ledger, writer):
         world.add("files/a.pdf")
 
-        def proposer(nodes):
+        def extractor(nodes):
             raise ConnectionError("login expired")
 
         with pytest.raises(ConnectionError):
-            _run(world, ledger, writer, proposer)
+            _run(world, ledger, writer, extractor)
 
         assert _records(ledger) == {}
 
-    def test_a_proposer_that_returns_the_wrong_number_of_results_stops_the_run(self, world, ledger, writer):
+    def test_an_extractor_that_returns_the_wrong_number_of_results_stops_the_run(self, world, ledger, writer):
         world.add("files/a.pdf")
 
         with pytest.raises(RuntimeError, match="results for"):
@@ -339,12 +339,12 @@ class TestEstimate:
     def test_it_counts_the_chunks_a_run_would_send(self, world, ledger, writer):
         world.add("files/a.pdf")
         world.add("files/b.pdf", OLD, texts=("One.", "Two.", "Three."))
-        proposer = Proposer()
+        extractor = FakeExtractor()
         estimate = self._estimate(world, ledger)
 
-        _run(world, ledger, writer, proposer)
+        _run(world, ledger, writer, extractor)
 
-        assert estimate.chunks == sum(len(call) for call in proposer.calls) == 5
+        assert estimate.chunks == sum(len(call) for call in extractor.calls) == 5
         assert estimate.summary.attempted == 2
 
     def test_it_counts_each_chunk_with_the_prompt_around_it(self, world, ledger):
