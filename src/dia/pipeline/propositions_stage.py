@@ -138,8 +138,8 @@ def _read_pending(
 
 
 @dataclass(frozen=True)
-class _Output:
-    """Where and how a run writes and records each document."""
+class _DocumentRecorder:
+    """Writes each document's output and records the document as done or failed in the ledger."""
 
     source: str
     ledger: PipelineLedger
@@ -148,76 +148,88 @@ class _Output:
     fingerprint: str
     code_version: str
 
+    def fail(self, chunk_output: ChunkOutput, reason: str) -> None:
+        """Record that the document failed and why."""
+        logger.warning("%s failed: %s", chunk_output.key, reason)
+        self.ledger.record(
+            [
+                LedgerRecord.failed(
+                    self.source,
+                    Stage.PROPOSITIONS,
+                    chunk_output.key,
+                    chunk_output.version,
+                    code_version=self.code_version,
+                    reason=reason,
+                )
+            ]
+        )
 
-def _fail_document(out: _Output, chunk_output: ChunkOutput, reason: str, summary: PropositionsRunSummary) -> None:
-    """Record that the document failed and why, and count it."""
-    logger.warning("%s failed: %s", chunk_output.key, reason)
-    summary.failed.append((chunk_output.key, reason))
-    out.ledger.record(
-        [
-            LedgerRecord.failed(
-                out.source,
-                Stage.PROPOSITIONS,
-                chunk_output.key,
-                chunk_output.version,
-                code_version=out.code_version,
-                reason=reason,
-            )
-        ]
-    )
-
-
-def _write_and_record(out: _Output, chunk_output: ChunkOutput, nodes: list[TextNode]) -> None:
-    """Write the document's output, then record it as done. A failed write records nothing."""
-    result = PropositionsOutput(
-        key=chunk_output.key,
-        source_name=out.source,
-        version=chunk_output.version,
-        fingerprint=out.fingerprint,
-        code_version=out.code_version,
-        proposed_at=datetime.now(tz=UTC).isoformat(),
-        chunks=[node.to_dict() for node in nodes],
-    )
-    output_key = f"{out.source}/{chunk_output.key}.json"
-    out.writer.write(output_key, asdict(result))
-    out.ledger.record(
-        [
-            LedgerRecord.done(
-                out.source,
-                Stage.PROPOSITIONS,
-                chunk_output.key,
-                chunk_output.version,
-                code_version=out.code_version,
-                output_location=f"{out.output_root}/{output_key}",
-            )
-        ]
-    )
+    def write_done(self, chunk_output: ChunkOutput, nodes: list[TextNode]) -> None:
+        """Write the document's output, then record it as done. A failed write records nothing."""
+        result = PropositionsOutput(
+            key=chunk_output.key,
+            source_name=self.source,
+            version=chunk_output.version,
+            fingerprint=self.fingerprint,
+            code_version=self.code_version,
+            proposed_at=datetime.now(tz=UTC).isoformat(),
+            chunks=[node.to_dict() for node in nodes],
+        )
+        output_key = f"{self.source}/{chunk_output.key}.json"
+        self.writer.write(output_key, asdict(result))
+        self.ledger.record(
+            [
+                LedgerRecord.done(
+                    self.source,
+                    Stage.PROPOSITIONS,
+                    chunk_output.key,
+                    chunk_output.version,
+                    code_version=self.code_version,
+                    output_location=f"{self.output_root}/{output_key}",
+                )
+            ]
+        )
 
 
-def _extract_document(
-    out: _Output, chunk_output: ChunkOutput, extract: ExtractPropositions, summary: PropositionsRunSummary
+def _extract_document_propositions(nodes: list[TextNode], extract: ExtractPropositions) -> list[TextNode]:
+    """Ask the model for each chunk's propositions and add them to the chunk's metadata.
+
+    Returns:
+        The same nodes, each with its propositions under `PROPOSITIONS_METADATA_KEY`.
+
+    Raises:
+        DocumentExtractionError: The model rejects a chunk, or no chunk has any proposition.
+        RuntimeError: `extract` gives a different number of results than chunks.
+    """
+    proposed: list[list[str]] = extract(nodes)
+    if len(proposed) != len(nodes):
+        raise RuntimeError(f"the extractor gave {len(proposed)} results for {len(nodes)} chunks")
+    if not any(proposed):
+        raise DocumentExtractionError("no propositions")
+    for node, propositions in zip(nodes, proposed, strict=True):
+        node.metadata[PROPOSITIONS_METADATA_KEY] = propositions
+    return nodes
+
+
+def _process_document(
+    recorder: _DocumentRecorder,
+    chunk_output: ChunkOutput,
+    extract: ExtractPropositions,
+    summary: PropositionsRunSummary,
 ) -> None:
-    """Ask the model about one document's chunks, then write and record it, or record why it failed."""
+    """Extract one document's propositions, then write and record it, or record why it failed."""
     nodes: list[TextNode] = [TextNode.from_dict(dict(chunk)) for chunk in chunk_output.chunks]
     summary.chunks += len(nodes)
     try:
-        proposed: list[list[str]] = extract(nodes)
+        nodes = _extract_document_propositions(nodes, extract)
     except DocumentExtractionError as error:
-        _fail_document(out, chunk_output, str(error), summary)
+        summary.failed.append((chunk_output.key, str(error)))
+        recorder.fail(chunk_output, str(error))
         return
-    if len(proposed) != len(nodes):
-        raise RuntimeError(f"the extractor gave {len(proposed)} results for {len(nodes)} chunks")
 
-    count: int = sum(len(propositions) for propositions in proposed)
-    if count == 0:
-        _fail_document(out, chunk_output, "no propositions", summary)
-        return
-    for node, propositions in zip(nodes, proposed, strict=True):
-        node.metadata[PROPOSITIONS_METADATA_KEY] = propositions
-
-    _write_and_record(out, chunk_output, nodes)
+    recorder.write_done(chunk_output, nodes)
     summary.done += 1
-    summary.propositions += count
+    summary.propositions += sum(len(node.metadata[PROPOSITIONS_METADATA_KEY]) for node in nodes)
 
 
 def run_propositions_stage(
@@ -258,7 +270,7 @@ def run_propositions_stage(
     """
     summary = PropositionsRunSummary()
     pending_records = _find_pending(source, chunk_records, ledger, options, summary)
-    out = _Output(
+    recorder = _DocumentRecorder(
         source=source,
         ledger=ledger,
         writer=writer,
@@ -268,7 +280,7 @@ def run_propositions_stage(
     )
 
     for chunk_output in _read_pending(pending_records, read_output, options, summary):
-        _extract_document(out, chunk_output, extract, summary)
+        _process_document(recorder, chunk_output, extract, summary)
     return summary
 
 
