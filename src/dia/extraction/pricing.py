@@ -1,14 +1,32 @@
 """Rough model prices, for the `--estimate` of the stages that call the model.
 
-None of this is measured on this code. The prices are Claude Sonnet on demand, from the published list
-price (check them against the Bedrock pricing page). Characters per token and the exchange rate are shared
-with the chunk estimate.
+The prices are on-demand, in US dollars per 1,000 tokens, for the `eu.` inference profile that serves
+`eu-west-2`, which is 10% above the global profile. They come from AWS's published Bedrock price list
+(the `AmazonBedrockFoundationModels` offer file) and will drift: check them against the Bedrock pricing
+page. Batch jobs cost half. Characters per token and the exchange rate are shared with the chunk estimate.
 """
 
-from dia.chunking.embedder import CHARS_PER_TOKEN, GBP_PER_USD
+from dataclasses import dataclass
 
-INPUT_PRICE_PER_1000_TOKENS_USD = 0.003
-OUTPUT_PRICE_PER_1000_TOKENS_USD = 0.015
+from dia.chunking.embedder import CHARS_PER_TOKEN, GBP_PER_USD
+from dia.config import ApprovedModel
+
+
+@dataclass(frozen=True)
+class ModelPrice:
+    """What a model charges, in US dollars per 1,000 tokens."""
+
+    input: float
+    output: float
+
+
+PRICES: dict[ApprovedModel, ModelPrice] = {
+    ApprovedModel.SONNET_4_6: ModelPrice(input=0.0033, output=0.0165),
+    ApprovedModel.SONNET_4_5: ModelPrice(input=0.0033, output=0.0165),
+    ApprovedModel.OPUS_5: ModelPrice(input=0.0055, output=0.0275),
+}
+
+assert set(PRICES) == set(ApprovedModel), "every approved model needs a price"  # noqa: S101
 
 
 def input_tokens(characters: int) -> int:
@@ -16,10 +34,12 @@ def input_tokens(characters: int) -> int:
     return characters // CHARS_PER_TOKEN
 
 
-def cost_gbp(input_token_count: int, output_token_count: int) -> float:
-    """Rough: tokens at the model's on-demand prices (in US dollars), converted at a fixed rate."""
-    dollars = (
-        input_token_count / 1000 * INPUT_PRICE_PER_1000_TOKENS_USD
-        + output_token_count / 1000 * OUTPUT_PRICE_PER_1000_TOKENS_USD
-    )
+def cost_gbp(model: ApprovedModel, input_token_count: int, output_token_count: int) -> float:
+    """Rough: tokens at the model's on-demand prices (in US dollars), converted at a fixed rate.
+
+    Raises:
+        KeyError: If the model has no price in `PRICES`.
+    """
+    price = PRICES[model]
+    dollars = input_token_count / 1000 * price.input + output_token_count / 1000 * price.output
     return dollars * GBP_PER_USD

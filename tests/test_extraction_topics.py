@@ -180,3 +180,43 @@ class TestCache:
         extractor([_node("a", ["x."])])
 
         assert len(llm.prompts) == 1
+
+
+class TestBatchParity:
+    """A batch job sends `render(node)` and reads the answer with `parse`: both must match the on-demand path."""
+
+    @pytest.mark.parametrize("propositions", [["Title", "HMRC funds it."], [], None])
+    def test_render_is_what_the_model_is_sent_on_demand(self, propositions):
+        extractor, llm = _extractor()
+        node = _node("The chunk text.", propositions)
+
+        extractor([node])
+
+        assert extractor.render(node) == llm.prompts[0]
+
+    def test_render_has_the_propositions_and_the_classifications_and_no_leftover_fields(self):
+        extractor, _ = _extractor()
+
+        prompt = extractor.render(_node("The chunk text.", ["Title", "HMRC funds it."]))
+
+        assert "Title\nHMRC funds it." in prompt
+        assert "Government Departments\nProgramme\nSpend ID" in prompt
+        assert "{text}" not in prompt and "{preferred" not in prompt
+
+    def test_a_chunk_with_no_propositions_is_asked_about_by_its_own_text(self):
+        extractor, _ = _extractor()
+
+        assert "The chunk text." in extractor.render(_node("The chunk text.", []))
+
+    @pytest.mark.parametrize("answer", [ANSWER, "nothing useful", "", ANSWER + "\ngarbage line"])
+    def test_parse_gives_what_the_on_demand_path_gives(self, answer):
+        extractor, _ = _extractor(answer=lambda prompt: answer)
+
+        (on_demand,) = extractor([_node("a", ["x."])])
+
+        assert ChunkTopicExtractor.parse(answer) == on_demand
+
+    def test_count_is_the_number_of_topics(self):
+        assert ChunkTopicExtractor.count(ChunkTopicExtractor.parse(ANSWER)) == 1
+        assert ChunkTopicExtractor.count(ChunkTopicExtractor.parse("nothing useful")) == 0
+        assert ChunkTopicExtractor.count({}) == 0

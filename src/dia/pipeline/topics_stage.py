@@ -286,11 +286,13 @@ class TopicsEstimate:
         summary: The documents found and left out, as in a run (`attempted` is how many would be asked about).
         chunks: Chunks that would be sent, one model call each.
         characters: Characters that would be sent: each chunk's propositions plus the prompt around it.
+        model: The model the run would call, which sets the price.
     """
 
     summary: TopicsRunSummary
     chunks: int
     characters: int
+    model: str
 
     @property
     def input_tokens(self) -> int:
@@ -305,7 +307,7 @@ class TopicsEstimate:
     @property
     def cost_gbp(self) -> float:
         """Rough: input and output tokens at the model's on-demand prices, in pounds."""
-        return pricing.cost_gbp(self.input_tokens, self.output_tokens)
+        return pricing.cost_gbp(self.model, self.input_tokens, self.output_tokens)
 
 
 def _chunk_characters(chunk: dict[str, Any]) -> int:
@@ -317,6 +319,7 @@ def _chunk_characters(chunk: dict[str, Any]) -> int:
 def estimate_topics_run(
     *,
     source: str,
+    model: str,
     propositions_records: Iterable[LedgerRecord],
     ledger: PipelineLedger,
     entity_classifications: Sequence[str],
@@ -329,6 +332,7 @@ def estimate_topics_run(
     know which chunks the answer cache already holds, so a repeated run costs less than it says.
 
     Args:
+        model: The model the run would call, which sets the price.
         entity_classifications: The list the prompt is filled with, which is part of what each call sends.
 
     Returns:
@@ -341,4 +345,4 @@ def estimate_topics_run(
     for document in _read_pending(pending_records, read_output, options, summary):
         chunks += len(document.chunks)
         characters += sum(_chunk_characters(chunk) + around_each_chunk for chunk in document.chunks)
-    return TopicsEstimate(summary, chunks, characters)
+    return TopicsEstimate(summary, chunks, characters, model)

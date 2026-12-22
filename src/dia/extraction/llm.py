@@ -10,6 +10,7 @@ from typing import Any
 
 from botocore.config import Config
 from llama_index.llms.bedrock_converse import BedrockConverse
+from llama_index.llms.bedrock_converse.utils import ThinkingDict
 
 from dia.config import ExtractionConfig
 
@@ -35,20 +36,21 @@ def build_llm(config: ExtractionConfig, client: Any) -> BedrockConverse:
 
     Args:
         config: The extraction settings. `extraction_model` is used as given, so it is never swapped
-            for a default.
+            for a default. A model that thinks by default is told not to.
         client: A `bedrock-runtime` client, built with `llm_client_config(config)` and a region that
             serves the model.
 
     Raises:
-        ValueError: If `config.temperature` is None. The approved models take a temperature, and leaving
-            it out would change the answers without changing the fingerprint.
+        ValueError: If `config.temperature` is None for a model that takes one. Leaving it out would change the
+            answers without changing the fingerprint.
     """
-    if config.temperature is None:
-        raise ValueError("ExtractionConfig.temperature must be set to call the model")
+    temperature: float | None = config.request_temperature()
+    thinking: ThinkingDict | None = {"type": "disabled"} if config.extraction_model.thinks_by_default else None
     return BedrockConverse(
         model=config.extraction_model,
-        temperature=config.temperature,
+        temperature=temperature or 0.0,
         max_tokens=config.max_tokens,
         max_retries=MAX_CALL_ATTEMPTS,
+        thinking=thinking,
         client=client,
     )

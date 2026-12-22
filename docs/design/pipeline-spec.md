@@ -72,6 +72,10 @@ at least 100 records per job, so a smaller job is padded up to 100 with minimal
 filler records, and the filler results are discarded. The run summary and the
 cost estimate show how many records were padding.
 
+**Batch stages submit and exit.** A job can take more than a day, so a `--remote` run of
+propositions or topics collects the results of jobs already submitted, submits new ones,
+and exits. Running it again collects the rest. See `docs/plans/extraction-stages.md`.
+
 ### 3.2 Where things run
 
 - **Remote** (`--remote`): the stage runs as an ECS Fargate task on the shared
@@ -220,6 +224,10 @@ How it behaves:
   for a source. A document's version is its S3 `LastModified`. A stage records a
   document as done only after its output is written, so a run that stops leaves no
   record and the document is done again, never skipped.
+- A batch stage records a document as **submitted** when Bedrock has accepted its job,
+  with the job ARN and the manifest key. This answers question 5 above. A submitted
+  document is not pending. The next run collects the job's results, then records the
+  document `done`, or clears the record if the job failed or expired.
 
 ### 3.7 Failures
 
@@ -253,8 +261,11 @@ How it behaves:
   the console and write JSON to `./logs/`.
 - Every log line carries `run_id`, `phase`, `stage`, `source`, `doc_key`,
   `event`, `outcome`, `duration_ms`, `error_type` and `code_version`.
-- Metrics (processed, failed and skipped per stage and source) are emitted from
-  the start.
+- Metrics (processed, failed and skipped per stage and source) are CloudWatch metric
+  filters on the task's log group, counting each document's outcome line. Powertools
+  Metrics is not used: it writes EMF to stdout, which the `awslogs` driver does not turn
+  into metrics.
+- This is built after the propositions and topics stages (`docs/plans/observability.md`).
 - Each stage run writes a summary file alongside its output: counts, failures,
   timings and settings.
 - `dia status` reports, from the ledger, where documents have reached.
@@ -393,8 +404,9 @@ steps below.
   task's role-chained sessions last at most an hour). Removes `sources/known.py`,
   `DataSource`, the old runner, `extract-text`, the `metadata` package and the old
   ledger (done).
-- [ ] 11. **Powertools logging and metrics** (section 3.9), added to the stages as they
-  are built.
+- [ ] 11. **Powertools logging, metric filters and run summaries** (section 3.9), planned in
+  `docs/plans/observability.md`. Built after steps 13 and 14, and wired into all four
+  stages in one PR.
 
 ### Milestone C: the rest of the graph pipeline, on those 10 documents
 
@@ -403,16 +415,26 @@ detail when its turn comes, using the real output of the stage before it.
 
 - [ ] 12. **Chunk**, planned in `docs/plans/chunk-stage.md` in four slices, from the design in
   ADR 0001 and #53, rewritten small. Each slice is a runnable `dia pipeline chunk`.
-  - [ ] 12a. A local run, end to end: semantic splitting split at the embedding step, toolkit
-    IDs, one JSON output per document, on-demand Titan embeddings. Built; the real run is to do.
-  - [ ] 12b. Remote runs, on demand: the `chunks` bucket, permission to call the embedding model,
-    `--remote`. Built; the real run is to do.
+  - [x] 12a. A local run, end to end: semantic splitting split at the embedding step, toolkit
+    IDs, one JSON output per document, on-demand Titan embeddings. Built (#100); the real run is to do.
+  - [x] 12b. Remote runs, on demand: the `chunks` bucket, permission to call the embedding model,
+    `--remote`. Built (#101); the real run is to do.
   - [ ] 12c. Deferred: Bedrock batch embeddings (#102).
-  - [ ] 12d. Cost and scale: `--estimate` (local; counts and rough cost, no model call), long windows cut
-    down for the model, `--departments`. Built; the real runs are to do.
-- [ ] 13. **Propositions** and 14. **topics**: Bedrock batch inference, padded to 100
-  records, with job state in the ledger and the cost estimate option. Needs Bedrock
-  access on the task role.
+  - [x] 12d. Cost and scale: `--estimate` (local; counts and rough cost, no model call), long windows cut
+    down for the model, `--departments`. Built (#103); the real runs are to do.
+- [ ] 13. **Propositions** and 14. **topics**, planned in `docs/plans/extraction-stages.md`.
+  Bedrock batch inference, padded to 100 records, that **submits and exits**: a later run
+  collects. Job state is a `submitted` ledger record. Sonnet 4.6 is the default model and Opus 5
+  is an option (`--model`); batch is not available for Sonnet 5.5.
+  - [x] 13a. `dia pipeline propositions`, local (#105). Built; the real run is to do.
+  - [x] 14a. `dia pipeline topics`, local (#106). Built; the real run is to do.
+  - [x] Opus 5 as an approved model, with `--model` and per-model prices (#107).
+  - [x] 13b. `dia.extraction.batch` (submit, status, collect) and the ledger's `submitted` status (#108).
+  - [x] 13c. The task role's batch permissions, `batch_role_arn` in the runtime config, and
+    `scripts/check_batch_access.py` (#108). Not yet tried against real Bedrock.
+  - [x] 13d. `propositions --remote`: collect, then submit, then exit; `dia pipeline batch jobs` (#109). Built; the real
+    run is to do.
+  - [x] 14b. `topics --remote` (#110). Built; the real run is to do.
 - [ ] 15. **Validate**: port the old repo's cleaning code.
 - [ ] 16. **Embed and load**, written as a new version of each document. Needs `aoss`
   permission on the task role and an OpenSearch check in preflight. This also exercises
