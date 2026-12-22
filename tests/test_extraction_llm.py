@@ -33,3 +33,23 @@ class TestClientConfig:
         config = llm_client_config(ExtractionConfig(read_timeout=30, extraction_num_threads_per_worker=3))
 
         assert (config.read_timeout, config.max_pool_connections) == (30, 3)
+
+
+OPUS = "eu.anthropic.claude-opus-5"
+
+
+class TestOpus:
+    def test_it_builds_and_sends_no_temperature(self):
+        llm = build_llm(ExtractionConfig(extraction_model=OPUS), MagicMock())
+
+        assert llm.model == OPUS
+        assert "temperature" not in llm._get_all_kwargs()
+
+    def test_a_missing_temperature_is_fine_for_a_model_that_ignores_it(self):
+        build_llm(ExtractionConfig(extraction_model=OPUS, temperature=None), MagicMock())
+
+    def test_thinking_is_turned_off(self):
+        assert build_llm(ExtractionConfig(extraction_model=OPUS), MagicMock()).thinking == {"type": "disabled"}
+
+    def test_a_model_that_does_not_think_by_default_is_left_alone(self):
+        assert build_llm(ExtractionConfig(), MagicMock()).thinking is None
