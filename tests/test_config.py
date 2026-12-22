@@ -3,7 +3,7 @@
 import pytest
 from pydantic import ValidationError
 
-from dia.config import ChunkingConfig, ExtractionConfig
+from dia.config import ApprovedModel, ChunkingConfig, ExtractionConfig
 
 # --- ChunkingConfig ---
 
@@ -174,8 +174,12 @@ class TestOpus:
         assert ExtractionConfig(extraction_model=OPUS).extraction_model == OPUS
 
     def test_a_model_that_ignores_temperature_says_so(self):
-        assert not ExtractionConfig(extraction_model=OPUS).uses_temperature
-        assert ExtractionConfig().uses_temperature
+        assert not ApprovedModel.OPUS_5.takes_temperature
+        assert ApprovedModel.SONNET_4_6.takes_temperature
+
+    def test_a_model_that_thinks_by_default_says_so(self):
+        assert ApprovedModel.OPUS_5.thinks_by_default
+        assert not ApprovedModel.SONNET_4_6.thinks_by_default
 
     def test_a_temperature_does_not_change_the_fingerprint_of_a_model_that_ignores_it(self):
         opus = ExtractionConfig(extraction_model=OPUS)
@@ -186,14 +190,11 @@ class TestOpus:
         assert ExtractionConfig(extraction_model=OPUS).fingerprint("p") != ExtractionConfig().fingerprint("p")
 
     def test_the_list_of_models_without_temperature_matches_llama_index(self):
-        from typing import get_args
         from unittest.mock import MagicMock
 
         from llama_index.llms.bedrock_converse import BedrockConverse
 
-        from dia.config import ApprovedModel
-
-        for model in get_args(ApprovedModel):
+        for model in ApprovedModel:
             llm = BedrockConverse(model=model, client=MagicMock(), temperature=0.0, max_tokens=10)
             sent = "temperature" in llm._get_all_kwargs()
-            assert sent == ExtractionConfig(extraction_model=model).uses_temperature, model
+            assert sent == model.takes_temperature, model

@@ -260,4 +260,4 @@ class TestModel:
         result = _run("--limit", "1", "--model", "eu.anthropic.claude-haiku-4-5")
 
         assert result.exit_code == 2
-        assert "not approved" in _plain(result.output)
+        assert "is not one of" in _plain(result.output)

@@ -1,7 +1,5 @@
 """Tests for dia.extraction.pricing."""
 
-from typing import get_args
-
 import pytest
 
 from dia.chunking.embedder import CHARS_PER_TOKEN, GBP_PER_USD
@@ -23,7 +21,7 @@ def test_cost_adds_input_and_output_at_the_models_own_prices_in_pounds():
 
 
 def test_every_approved_model_has_a_price():
-    assert set(pricing.PRICES) == set(get_args(ApprovedModel))
+    assert set(pricing.PRICES) == set(ApprovedModel)
 
 
 def test_opus_costs_five_thirds_of_sonnet():

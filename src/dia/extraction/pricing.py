@@ -7,7 +7,6 @@ page. Batch jobs cost half. Characters per token and the exchange rate are share
 """
 
 from dataclasses import dataclass
-from typing import get_args
 
 from dia.chunking.embedder import CHARS_PER_TOKEN, GBP_PER_USD
 from dia.config import ApprovedModel
@@ -21,13 +20,13 @@ class ModelPrice:
     output: float
 
 
-PRICES: dict[str, ModelPrice] = {
-    "eu.anthropic.claude-sonnet-4-6": ModelPrice(input=0.0033, output=0.0165),
-    "anthropic.claude-sonnet-4-5-20250929-v1:0": ModelPrice(input=0.0033, output=0.0165),
-    "eu.anthropic.claude-opus-5": ModelPrice(input=0.0055, output=0.0275),
+PRICES: dict[ApprovedModel, ModelPrice] = {
+    ApprovedModel.SONNET_4_6: ModelPrice(input=0.0033, output=0.0165),
+    ApprovedModel.SONNET_4_5: ModelPrice(input=0.0033, output=0.0165),
+    ApprovedModel.OPUS_5: ModelPrice(input=0.0055, output=0.0275),
 }
 
-assert set(PRICES) == set(get_args(ApprovedModel)), "every approved model needs a price"  # noqa: S101
+assert set(PRICES) == set(ApprovedModel), "every approved model needs a price"  # noqa: S101
 
 
 def input_tokens(characters: int) -> int:
@@ -35,7 +34,7 @@ def input_tokens(characters: int) -> int:
     return characters // CHARS_PER_TOKEN
 
 
-def cost_gbp(model: str, input_token_count: int, output_token_count: int) -> float:
+def cost_gbp(model: ApprovedModel, input_token_count: int, output_token_count: int) -> float:
     """Rough: tokens at the model's on-demand prices (in US dollars), converted at a fixed rate.
 
     Raises:

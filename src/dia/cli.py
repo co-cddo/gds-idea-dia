@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Annotated, Any
 import typer
 
 from dia import __version__
+from dia.config import ApprovedModel
 from dia.pipeline_ledger import Stage
 
 if TYPE_CHECKING:
@@ -1037,24 +1038,11 @@ LOCAL_PROPOSITIONS_OUTPUT = "output/propositions"
 LOCAL_TOPICS_OUTPUT = "output/topics"
 
 
-def extraction_config(model: str | None) -> ExtractionConfig:
-    """The extraction settings for a run, with the model the user chose, if any.
+def extraction_config(model: ApprovedModel | None) -> ExtractionConfig:
+    """The extraction settings for a run, with the model the user chose, if any."""
+    from dia.config import ExtractionConfig
 
-    Raises:
-        typer.BadParameter: If `model` is not one of the approved models.
-    """
-    from typing import get_args
-
-    from dia.config import ApprovedModel, ExtractionConfig
-
-    if model is None:
-        return ExtractionConfig()
-    approved: tuple[str, ...] = get_args(ApprovedModel)
-    if model not in approved:
-        raise typer.BadParameter(
-            f"{model!r} is not approved. Choose one of: {', '.join(approved)}.", param_hint="--model"
-        )
-    return ExtractionConfig(extraction_model=model)
+    return ExtractionConfig() if model is None else ExtractionConfig(extraction_model=model)
 
 
 @pipeline_app.command("propositions")
@@ -1073,11 +1061,8 @@ def propositions(
         typer.Option("--departments", help='Only these departments, comma-separated, ALBs included: "A,B".'),
     ] = None,
     model: Annotated[
-        str | None,
-        typer.Option(
-            "--model",
-            help="The model to ask. One of the approved models; the default is the extraction config's.",
-        ),
+        ApprovedModel | None,
+        typer.Option("--model", help="The model to ask. The default is the extraction config's."),
     ] = None,
     estimate: Annotated[
         bool,
@@ -1301,11 +1286,8 @@ def topics(
         typer.Option("--departments", help='Only these departments, comma-separated, ALBs included: "A,B".'),
     ] = None,
     model: Annotated[
-        str | None,
-        typer.Option(
-            "--model",
-            help="The model to ask. One of the approved models; the default is the extraction config's.",
-        ),
+        ApprovedModel | None,
+        typer.Option("--model", help="The model to ask. The default is the extraction config's."),
     ] = None,
     estimate: Annotated[
         bool,

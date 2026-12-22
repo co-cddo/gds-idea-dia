@@ -12,7 +12,7 @@ from botocore.config import Config
 from llama_index.llms.bedrock_converse import BedrockConverse
 from llama_index.llms.bedrock_converse.utils import ThinkingDict
 
-from dia.config import MODELS_THINKING_BY_DEFAULT, ExtractionConfig
+from dia.config import ExtractionConfig
 
 # First guesses, not tuned on real runs. botocore retries throttling a few times; llama_index then retries
 # a throttled or timed-out call up to `MAX_CALL_ATTEMPTS` times, waiting 4 to 10 seconds between them.
@@ -44,11 +44,9 @@ def build_llm(config: ExtractionConfig, client: Any) -> BedrockConverse:
         ValueError: If `config.temperature` is None for a model that takes one. Leaving it out would change the
             answers without changing the fingerprint.
     """
-    if config.uses_temperature and config.temperature is None:
+    if config.extraction_model.takes_temperature and config.temperature is None:
         raise ValueError("ExtractionConfig.temperature must be set to call the model")
-    thinking: ThinkingDict | None = (
-        {"type": "disabled"} if config.extraction_model in MODELS_THINKING_BY_DEFAULT else None
-    )
+    thinking: ThinkingDict | None = {"type": "disabled"} if config.extraction_model.thinks_by_default else None
     return BedrockConverse(
         model=config.extraction_model,
         temperature=config.temperature or 0.0,

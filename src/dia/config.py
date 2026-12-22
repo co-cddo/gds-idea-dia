@@ -8,23 +8,34 @@ derived from DocumentType, not configured globally.
 """
 
 import hashlib
-from typing import Literal
+from enum import StrEnum
 
 from pydantic import BaseModel, Field
 
-ApprovedModel = Literal[
-    "eu.anthropic.claude-sonnet-4-6",
-    "anthropic.claude-sonnet-4-5-20250929-v1:0",
-    "eu.anthropic.claude-opus-5",
-]
 
-MODELS_WITHOUT_TEMPERATURE: frozenset[str] = frozenset({"eu.anthropic.claude-opus-5"})
-"""Approved models that ignore a temperature: llama_index leaves it out of the request. A test checks this list
-against llama_index, so an upgrade that changes it fails."""
+class ApprovedModel(StrEnum):
+    """The models an extraction stage may call, by their Bedrock model ID."""
 
-MODELS_THINKING_BY_DEFAULT: frozenset[str] = frozenset({"eu.anthropic.claude-opus-5"})
-"""Approved models that think before answering unless told not to (AWS model card). The thinking is billed as
-output, and extraction needs none, so `dia.extraction.llm.build_llm` turns it off."""
+    SONNET_4_5 = "anthropic.claude-sonnet-4-5-20250929-v1:0"
+    SONNET_4_6 = "eu.anthropic.claude-sonnet-4-6"
+    OPUS_5 = "eu.anthropic.claude-opus-5"
+
+    @property
+    def takes_temperature(self) -> bool:
+        """Whether the model uses a temperature. Opus 5 does not: llama_index leaves it out of the request.
+
+        A test checks this against llama_index, so an upgrade that changes it fails.
+        """
+        return self is not ApprovedModel.OPUS_5
+
+    @property
+    def thinks_by_default(self) -> bool:
+        """Whether the model thinks before answering unless told not to (AWS model card).
+
+        The thinking is billed as output, and extraction needs none, so `dia.extraction.llm.build_llm`
+        turns it off.
+        """
+        return self is ApprovedModel.OPUS_5
 
 
 class ChunkingConfig(BaseModel, frozen=True):
@@ -66,7 +77,7 @@ class ExtractionConfig(BaseModel, frozen=True):
     classifications) are derived from DocumentType, not from this config.
     """
 
-    extraction_model: ApprovedModel = "eu.anthropic.claude-sonnet-4-6"
+    extraction_model: ApprovedModel = ApprovedModel.SONNET_4_6
     embeddings_model: str = "amazon.titan-embed-text-v2:0"
     region: str = "eu-west-2"
     extraction_batch_size: int = Field(default=20000, gt=0)
@@ -76,11 +87,6 @@ class ExtractionConfig(BaseModel, frozen=True):
     temperature: float | None = Field(default=0.0, ge=0.0, le=1.0)
     read_timeout: int = Field(default=600, gt=0)
     enable_cache: bool = True
-
-    @property
-    def uses_temperature(self) -> bool:
-        """Whether the model takes a temperature. If not, `temperature` has no effect on its answers."""
-        return self.extraction_model not in MODELS_WITHOUT_TEMPERATURE
 
     def fingerprint(self, prompt_template: str, *prompt_inputs: str) -> str:
         """A short, stable hash of everything that decides what the model is asked and how it answers.
@@ -94,7 +100,7 @@ class ExtractionConfig(BaseModel, frozen=True):
             Eight hex characters. The same model, sampling settings, prompt and inputs always give the same value.
             A temperature does not count for a model that ignores it.
         """
-        temperature = str(self.temperature) if self.uses_temperature else "no temperature"
+        temperature = str(self.temperature) if self.extraction_model.takes_temperature else "no temperature"
         canonical = "|".join([self.extraction_model, temperature, str(self.max_tokens), prompt_template])
         canonical += "".join(f"|{value}" for value in prompt_inputs)
         return hashlib.sha256(canonical.encode()).hexdigest()[:8]
