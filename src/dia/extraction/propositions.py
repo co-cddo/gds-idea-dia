@@ -17,8 +17,9 @@ from graphrag_toolkit.lexical_graph.indexing.constants import PROPOSITIONS_KEY
 from graphrag_toolkit.lexical_graph.indexing.extract import LLMPropositionExtractor
 from graphrag_toolkit.lexical_graph.indexing.prompts import EXTRACT_PROPOSITIONS_PROMPT
 from graphrag_toolkit.lexical_graph.utils.llm_cache import LLMCache
+from llama_index.core import PromptTemplate
 from llama_index.core.llms import LLM
-from llama_index.core.schema import TextNode
+from llama_index.core.schema import NodeRelationship, TextNode
 
 from dia.config import ExtractionConfig
 from dia.extraction.errors import rejected_as_invalid
@@ -46,6 +47,7 @@ class Proposer:
     """
 
     def __init__(self, llm: LLM, config: ExtractionConfig, prompt_template: str = PROMPT_TEMPLATE) -> None:
+        self._prompt_template: str = prompt_template
         self._fingerprint: str = config.fingerprint(prompt_template)
         self._extractor = LLMPropositionExtractor(
             llm=LLMCache(llm=llm, enable_cache=config.enable_cache),
@@ -57,6 +59,21 @@ class Proposer:
     def fingerprint(self) -> str:
         """`ExtractionConfig.fingerprint` of the model settings and the prompt this proposer uses."""
         return self._fingerprint
+
+    def render(self, node: TextNode) -> str:
+        """The complete prompt for one chunk: what the on-demand path sends, so a batch job asks the same thing.
+
+        The toolkit fills `{text}` with the chunk's text and `{source_info}` with the values of its source's
+        metadata, one per line.
+        """
+        source = node.relationships.get(NodeRelationship.SOURCE)
+        source_info: str = "\n".join(str(value) for value in source.metadata.values()) if source else ""
+        return PromptTemplate(self._prompt_template).format(text=node.text, source_info=source_info)
+
+    @staticmethod
+    def parse(answer: str) -> list[str]:
+        """The propositions in a model's answer: its non-empty lines, each once, in order (the title first)."""
+        return list(dict.fromkeys(line for line in answer.split("\n") if line))
 
     def __call__(self, nodes: Sequence[TextNode]) -> list[list[str]]:
         """The propositions of each chunk, in the order of `nodes`. No nodes means no call.
