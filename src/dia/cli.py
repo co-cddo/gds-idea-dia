@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
 from enum import StrEnum
@@ -111,9 +112,9 @@ def pipeline_ledger_list(
     typer.echo(f"Stage:  {stage.value}")
     typer.echo(f"Count:  {len(records)}")
     for record in sorted(records, key=lambda r: (r.document_key, r.version)):
-        detail = record.reason or record.output_location or ""
+        detail = record.reason or record.output_location or record.job_arn or ""
         typer.echo(
-            f"  {record.status.value:<6} {record.document_key}  {record.version}  {record.code_version}  {detail}"
+            f"  {record.status.value:<9} {record.document_key}  {record.version}  {record.code_version}  {detail}"
         )
 
 
@@ -137,11 +138,12 @@ def pipeline_ledger_status(
     ledger = DynamoLedger.from_names(names)
     typer.echo(f"Table:  {names('pipeline-ledger')}")
     typer.echo(f"Source: {source}")
-    typer.echo(f"  {'stage':<14}{'done':>8}{'failed':>8}")
+    typer.echo(f"  {'stage':<14}{'done':>8}{'failed':>8}{'submitted':>11}")
     for stage in Stage:
-        records = ledger.records(source, stage)
-        done = sum(record.status is Status.DONE for record in records)
-        typer.echo(f"  {stage.value:<14}{done:>8}{len(records) - done:>8}")
+        counts = Counter(record.status for record in ledger.records(source, stage))
+        typer.echo(
+            f"  {stage.value:<14}{counts[Status.DONE]:>8}{counts[Status.FAILED]:>8}{counts[Status.SUBMITTED]:>11}"
+        )
 
 
 @pipeline_app.command("preflight")
