@@ -86,8 +86,8 @@ def _find_pending(
     ledger: PipelineLedger,
     options: RunOptions,
     summary: TopicsRunSummary,
-) -> tuple[list[str], dict[str, LedgerRecord]]:
-    """The keys still to do, newest first, and the propositions record of each document that has an output.
+) -> dict[str, LedgerRecord]:
+    """The propositions record of each document still to do, newest first, keyed by document key.
 
     Counts what it leaves out in `summary`.
     """
@@ -100,22 +100,23 @@ def _find_pending(
     }
     todo: list[str] = pending(versions, ledger.records(source, Stage.TOPICS), retry_failed=options.retry_failed)
     summary.already_done = len(versions) - len(todo)
-    return todo, with_output
+    return {key: with_output[key] for key in todo}
 
 
 def _read_pending(
-    todo: list[str],
-    with_output: dict[str, LedgerRecord],
+    pending_records: dict[str, LedgerRecord],
     read_output: PropositionsReader,
     options: RunOptions,
     summary: TopicsRunSummary,
 ) -> Iterator[PropositionsOutput]:
-    """Read the pending documents' propositions outputs one at a time, as far as the limit. Counts what it skips."""
+    """Read the pending documents' propositions outputs one at a time, as far as the limit.
+
+    Counts what it skips in `summary`, which it updates as the caller takes each document.
+    """
     wanted: set[str] | None = None if options.departments is None else {name_key(d) for d in options.departments}
-    for key in todo:
+    for key, record in pending_records.items():
         if options.limit is not None and summary.attempted >= options.limit:
             break
-        record: LedgerRecord = with_output[key]
         try:
             output: PropositionsOutput = read_output(record.output_location)
         except OutputMissingError:
@@ -248,10 +249,10 @@ def run_topics_stage(
             raises. Documents recorded before the error stay recorded.
     """
     summary = TopicsRunSummary()
-    todo, with_output = _find_pending(source, propositions_records, ledger, options, summary)
+    pending_records = _find_pending(source, propositions_records, ledger, options, summary)
     out = _Output(source, ledger, writer, output_root, fingerprint, code_version)
 
-    for document in _read_pending(todo, with_output, read_output, options, summary):
+    for document in _read_pending(pending_records, read_output, options, summary):
         _extract_document(out, document, extract, summary)
     return summary
 
@@ -313,10 +314,10 @@ def estimate_topics_run(
         The chunks and characters the run would send, and the documents found.
     """
     summary = TopicsRunSummary()
-    todo, with_output = _find_pending(source, propositions_records, ledger, options, summary)
+    pending_records = _find_pending(source, propositions_records, ledger, options, summary)
     around_each_chunk: int = len(PROMPT_TEMPLATE) + len("\n".join(entity_classifications))
     chunks = characters = 0
-    for document in _read_pending(todo, with_output, read_output, options, summary):
+    for document in _read_pending(pending_records, read_output, options, summary):
         chunks += len(document.chunks)
         characters += sum(_chunk_characters(chunk) + around_each_chunk for chunk in document.chunks)
     return TopicsEstimate(summary, chunks, characters)
