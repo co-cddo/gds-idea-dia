@@ -73,11 +73,11 @@ class TopicsRunSummary:
     topics: int = 0
 
 
-def _department(output: PropositionsOutput) -> str:
+def _read_department(output: PropositionsOutput) -> str:
     """The document's department, from its chunks' metadata (every chunk carries the same)."""
-    for chunk in output.chunks:
-        return str(chunk.get("metadata", {}).get("department_name") or "")
-    return ""
+    if not output.chunks:
+        return ""
+    return str(output.chunks[0].get("metadata", {}).get("department_name") or "")
 
 
 def _find_pending(
@@ -126,7 +126,7 @@ def _read_pending(
             logger.warning("propositions output of %s is at version %s, not %s", key, output.version, record.version)
             summary.propositions_missing.append(key)
             continue
-        if wanted is not None and name_key(_department(output)) not in wanted:
+        if wanted is not None and name_key(_read_department(output)) not in wanted:
             summary.other_department += 1
             continue
         summary.attempted += 1
