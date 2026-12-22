@@ -9,7 +9,7 @@ from pydantic import PrivateAttr
 
 from dia.chunking.nodes import build_chunks
 from dia.config import ExtractionConfig
-from dia.extraction.propositions import DocumentExtractionError, Proposer
+from dia.extraction.propositions import DocumentExtractionError, PropositionExtractor
 from dia.pipeline.models import TextExtractionOutput
 
 
@@ -63,45 +63,45 @@ def _answer_by_chunk(prompt: str) -> str:
     return "Title\nNothing here."
 
 
-def _proposer(answer=_answer_by_chunk, **config) -> tuple[Proposer, FakeLLM]:
+def _extractor(answer=_answer_by_chunk, **config) -> tuple[PropositionExtractor, FakeLLM]:
     llm = FakeLLM(answer)
-    return Proposer(llm, ExtractionConfig(enable_cache=False, **config)), llm
+    return PropositionExtractor(llm, ExtractionConfig(enable_cache=False, **config)), llm
 
 
 class TestPropose:
     def test_each_chunk_gets_its_own_propositions_in_order(self):
-        proposer, _ = _proposer(extraction_num_threads_per_worker=3)
+        extractor, _ = _extractor(extraction_num_threads_per_worker=3)
 
-        result = proposer(_nodes("Alpha text.", "Bravo text.", "Charlie text."))
+        result = extractor(_nodes("Alpha text.", "Bravo text.", "Charlie text."))
 
         assert [p[1] for p in result] == ["Alpha is first.", "Bravo is first.", "Charlie is first."]
 
     def test_the_title_stays_first(self):
-        proposer, _ = _proposer()
+        extractor, _ = _extractor()
 
-        (propositions,) = proposer(_nodes("Alpha text."))
+        (propositions,) = extractor(_nodes("Alpha text."))
 
         assert propositions[0] == "Title of alpha"
 
     def test_a_repeated_line_is_kept_once(self):
-        proposer, _ = _proposer(answer=lambda prompt: "Title\nSame.\nSame.\nOther.")
+        extractor, _ = _extractor(answer=lambda prompt: "Title\nSame.\nSame.\nOther.")
 
-        (propositions,) = proposer(_nodes("Alpha text."))
+        (propositions,) = extractor(_nodes("Alpha text."))
 
         assert propositions == ["Title", "Same.", "Other."]
 
     def test_the_prompt_carries_the_chunk_text_and_the_document_metadata(self):
-        proposer, llm = _proposer()
+        extractor, llm = _extractor()
 
-        proposer(_nodes("Alpha text.", department="Home Office"))
+        extractor(_nodes("Alpha text.", department="Home Office"))
 
         assert "Alpha text." in llm.prompts[0]
         assert "Home Office" in llm.prompts[0]
 
     def test_no_chunks_make_no_call(self):
-        proposer, llm = _proposer()
+        extractor, llm = _extractor()
 
-        assert proposer([]) == []
+        assert extractor([]) == []
         assert llm.prompts == []
 
 
@@ -114,35 +114,35 @@ class TestErrors:
         return answer
 
     def test_a_text_the_model_rejects_fails_the_document(self):
-        proposer, _ = _proposer(answer=self._raises("ValidationException"))
+        extractor, _ = _extractor(answer=self._raises("ValidationException"))
 
         with pytest.raises(DocumentExtractionError, match="nope"):
-            proposer(_nodes("Alpha text."))
+            extractor(_nodes("Alpha text."))
 
     def test_any_other_model_error_is_not_hidden(self):
-        proposer, _ = _proposer(answer=self._raises("ThrottlingException"))
+        extractor, _ = _extractor(answer=self._raises("ThrottlingException"))
 
         with pytest.raises(ModelError):
-            proposer(_nodes("Alpha text."))
+            extractor(_nodes("Alpha text."))
 
     def test_an_error_that_is_not_from_bedrock_is_not_hidden(self):
         def answer(prompt: str) -> str:
             raise ConnectionError("network down")
 
-        proposer, _ = _proposer(answer=answer)
+        extractor, _ = _extractor(answer=answer)
 
         with pytest.raises(ModelError):
-            proposer(_nodes("Alpha text."))
+            extractor(_nodes("Alpha text."))
 
 
 class TestCache:
     def test_asking_again_for_the_same_chunk_does_not_call_the_model(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
         llm = FakeLLM(_answer_by_chunk)
-        proposer = Proposer(llm, ExtractionConfig(enable_cache=True))
+        extractor = PropositionExtractor(llm, ExtractionConfig(enable_cache=True))
 
-        first = proposer(_nodes("Alpha text."))
-        second = proposer(_nodes("Alpha text."))
+        first = extractor(_nodes("Alpha text."))
+        second = extractor(_nodes("Alpha text."))
 
         assert first == second
         assert len(llm.prompts) == 1
@@ -150,10 +150,10 @@ class TestCache:
 
     def test_with_the_cache_off_nothing_is_written(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
-        proposer, llm = _proposer()
+        extractor, llm = _extractor()
 
-        proposer(_nodes("Alpha text."))
-        proposer(_nodes("Alpha text."))
+        extractor(_nodes("Alpha text."))
+        extractor(_nodes("Alpha text."))
 
         assert len(llm.prompts) == 2
         assert not (tmp_path / "cache").exists()
@@ -164,6 +164,8 @@ class TestFingerprint:
         config = ExtractionConfig(enable_cache=False)
 
         assert (
-            Proposer(FakeLLM(_answer_by_chunk), config).fingerprint
-            != Proposer(FakeLLM(_answer_by_chunk), config, prompt_template="Other {text} {source_info}").fingerprint
+            PropositionExtractor(FakeLLM(_answer_by_chunk), config).fingerprint
+            != PropositionExtractor(
+                FakeLLM(_answer_by_chunk), config, prompt_template="Other {text} {source_info}"
+            ).fingerprint
         )

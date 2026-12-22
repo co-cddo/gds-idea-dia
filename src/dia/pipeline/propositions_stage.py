@@ -43,7 +43,7 @@ from dia.writers import OutputWriter
 
 logger = logging.getLogger(__name__)
 
-Proposer = Callable[[Sequence[TextNode]], list[list[str]]]
+ExtractPropositions = Callable[[Sequence[TextNode]], list[list[str]]]
 ChunkReader = Callable[[str], ChunkOutput]
 
 
@@ -193,19 +193,19 @@ def _write_and_record(out: _Output, chunk_output: ChunkOutput, nodes: list[TextN
     )
 
 
-def _propose_document(
-    out: _Output, chunk_output: ChunkOutput, propose: Proposer, summary: PropositionsRunSummary
+def _extract_document(
+    out: _Output, chunk_output: ChunkOutput, extract: ExtractPropositions, summary: PropositionsRunSummary
 ) -> None:
     """Ask the model about one document's chunks, then write and record it, or record why it failed."""
     nodes: list[TextNode] = [TextNode.from_dict(dict(chunk)) for chunk in chunk_output.chunks]
     summary.chunks += len(nodes)
     try:
-        proposed: list[list[str]] = propose(nodes)
+        proposed: list[list[str]] = extract(nodes)
     except DocumentExtractionError as error:
         _fail_document(out, chunk_output, str(error), summary)
         return
     if len(proposed) != len(nodes):
-        raise RuntimeError(f"propose gave {len(proposed)} results for {len(nodes)} chunks")
+        raise RuntimeError(f"the extractor gave {len(proposed)} results for {len(nodes)} chunks")
 
     count: int = sum(len(propositions) for propositions in proposed)
     if count == 0:
@@ -226,7 +226,7 @@ def run_propositions_stage(
     ledger: PipelineLedger,
     writer: OutputWriter,
     output_root: str,
-    propose: Proposer,
+    extract: ExtractPropositions,
     fingerprint: str,
     code_version: str,
     read_output: ChunkReader = read_chunk_output,
@@ -240,10 +240,10 @@ def run_propositions_stage(
         ledger: This stage's ledger for the run (see `open_ledger`).
         writer: Where outputs go. It is given `{source}/{document key}.json`.
         output_root: Prefix of the output location recorded in the ledger.
-        propose: Gives each chunk's propositions, in order (a `dia.extraction.propositions.Proposer`). Raises
-            `DocumentExtractionError` for a chunk the model rejects, which fails that document; anything
+        extract: Gives each chunk's propositions, in order (a `dia.extraction.propositions.PropositionExtractor`).
+            Raises `DocumentExtractionError` for a chunk the model rejects, which fails that document; anything
             else it raises stops the run.
-        fingerprint: Of the model settings and prompt `propose` uses, recorded in each output.
+        fingerprint: Of the model settings and prompt `extract` uses, recorded in each output.
         code_version: The version of this code, recorded with each output and record.
         read_output: Reads a chunk output from its `output_location`.
         options: The limit, retry and departments.
@@ -252,7 +252,7 @@ def run_propositions_stage(
         What the run did.
 
     Raises:
-        Exception: Whatever `propose`, `read_output` (other than a missing output) or the writer
+        Exception: Whatever `extract`, `read_output` (other than a missing output) or the writer
             raises. Documents recorded before the error stay recorded.
     """
     summary = PropositionsRunSummary()
@@ -260,7 +260,7 @@ def run_propositions_stage(
     out = _Output(source, ledger, writer, output_root, fingerprint, code_version)
 
     for chunk_output in _read_pending(todo, with_output, read_output, options, summary):
-        _propose_document(out, chunk_output, propose, summary)
+        _extract_document(out, chunk_output, extract, summary)
     return summary
 
 

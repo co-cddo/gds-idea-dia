@@ -1,7 +1,7 @@
 """Turn each chunk into propositions: short, self-contained statements, one per line.
 
 Uses the graphrag-toolkit's own on-demand extractor and prompt, so the batch jobs of a later step ask
-the model the same thing. A `Proposer` takes a document's chunk nodes and gives back one list of
+the model the same thing. A `PropositionExtractor` takes a document's chunk nodes and gives back one list of
 propositions per chunk, in order. The first line of a chunk's answer is a title, and stays first.
 
 A text the model rejects as invalid (for example one over its input limit) raises
@@ -53,7 +53,7 @@ def _client_error(error: BaseException) -> ClientError | None:
     return None
 
 
-class Proposer:
+class PropositionExtractor:
     """Asks the model for propositions, a few chunks at a time.
 
     Args:
@@ -73,7 +73,7 @@ class Proposer:
 
     @property
     def fingerprint(self) -> str:
-        """`ExtractionConfig.fingerprint` of the model settings and the prompt this proposer uses."""
+        """`ExtractionConfig.fingerprint` of the model settings and the prompt this extractor uses."""
         return self._fingerprint
 
     def __call__(self, nodes: Sequence[TextNode]) -> list[list[str]]:

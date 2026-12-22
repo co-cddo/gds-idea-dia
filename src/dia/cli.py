@@ -1107,7 +1107,7 @@ def _run_propositions_here(
     from dia.cli_helpers import detect_environment
     from dia.config import ExtractionConfig
     from dia.extraction.llm import build_llm, llm_client_config
-    from dia.extraction.propositions import Proposer
+    from dia.extraction.propositions import PropositionExtractor
     from dia.naming import REGION, Bucket, Names
     from dia.pipeline.output_reader import read_chunk_output
     from dia.pipeline.propositions_stage import estimate_propositions_run, run_propositions_stage
@@ -1132,9 +1132,9 @@ def _run_propositions_here(
     )
     try:
         s3 = boto3.client("s3", region_name=REGION)
-        propose: Proposer | None = None
+        extract: PropositionExtractor | None = None
         if not estimate:
-            propose = Proposer(
+            extract = PropositionExtractor(
                 build_llm(
                     config,
                     boto3.client("bedrock-runtime", region_name=config.region, config=llm_client_config(config)),
@@ -1176,8 +1176,8 @@ def _run_propositions_here(
             ledger=ledger,
             writer=LocalOutputWriter(LOCAL_PROPOSITIONS_OUTPUT),
             output_root=LOCAL_PROPOSITIONS_OUTPUT,
-            propose=propose,
-            fingerprint=propose.fingerprint,
+            extract=extract,
+            fingerprint=extract.fingerprint,
             code_version=__version__,
             read_output=lambda location: read_chunk_output(location, s3),
             options=options,
