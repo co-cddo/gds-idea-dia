@@ -1,7 +1,7 @@
 """Turn each chunk into propositions: short, self-contained statements, one per line.
 
 Uses the graphrag-toolkit's own on-demand extractor and prompt, so the batch jobs of a later step ask
-the model the same thing. A `Proposer` takes a document's chunk nodes and gives back one list of
+the model the same thing. A `PropositionExtractor` takes a document's chunk nodes and gives back one list of
 propositions per chunk, in order. The first line of a chunk's answer is a title, and stays first.
 
 A text the model rejects as invalid (for example one over its input limit) raises
@@ -21,7 +21,7 @@ from llama_index.core.llms import LLM
 from llama_index.core.schema import TextNode
 
 from dia.config import ExtractionConfig
-from dia.extraction.errors import rejected_as_invalid
+from dia.extraction.errors import raise_as_document_error
 
 PROMPT_TEMPLATE = EXTRACT_PROPOSITIONS_PROMPT
 """The prompt sent for each chunk. It has `{text}` and `{source_info}`. `ExtractionConfig.fingerprint` hashes it."""
@@ -35,7 +35,7 @@ OUTPUT_TOKENS_PER_INPUT_TOKEN = 0.3
 chunk, but nobody has measured by how much. The first real run replaces it."""
 
 
-class Proposer:
+class PropositionExtractor:
     """Asks the model for propositions, a few chunks at a time.
 
     Args:
@@ -45,7 +45,7 @@ class Proposer:
         prompt_template: The prompt. It is part of `fingerprint`.
     """
 
-    def __init__(self, llm: LLM, config: ExtractionConfig, prompt_template: str = PROMPT_TEMPLATE) -> None:
+    def __init__(self, *, llm: LLM, config: ExtractionConfig, prompt_template: str = PROMPT_TEMPLATE) -> None:
         self._fingerprint: str = config.fingerprint(prompt_template)
         self._extractor = LLMPropositionExtractor(
             llm=LLMCache(llm=llm, enable_cache=config.enable_cache),
@@ -55,7 +55,7 @@ class Proposer:
 
     @property
     def fingerprint(self) -> str:
-        """`ExtractionConfig.fingerprint` of the model settings and the prompt this proposer uses."""
+        """`ExtractionConfig.fingerprint` of the model settings and the prompt this extractor uses."""
         return self._fingerprint
 
     def __call__(self, nodes: Sequence[TextNode]) -> list[list[str]]:
@@ -71,10 +71,7 @@ class Proposer:
         try:
             results = self._extractor.extract(list(nodes))
         except ModelError as error:
-            rejected = rejected_as_invalid(error)
-            if rejected is not None:
-                raise rejected from error
-            raise
+            raise_as_document_error(error)
         if len(results) != len(nodes):
             raise RuntimeError(f"the extractor gave {len(results)} results for {len(nodes)} chunks")
         return [result[PROPOSITIONS_METADATA_KEY] for result in results]

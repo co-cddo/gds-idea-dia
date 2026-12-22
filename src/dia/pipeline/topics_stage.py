@@ -73,11 +73,11 @@ class TopicsRunSummary:
     topics: int = 0
 
 
-def _department(output: PropositionsOutput) -> str:
+def _read_department(output: PropositionsOutput) -> str:
     """The document's department, from its chunks' metadata (every chunk carries the same)."""
-    for chunk in output.chunks:
-        return str(chunk.get("metadata", {}).get("department_name") or "")
-    return ""
+    if not output.chunks:
+        return ""
+    return str(output.chunks[0].get("metadata", {}).get("department_name") or "")
 
 
 def _find_pending(
@@ -86,8 +86,8 @@ def _find_pending(
     ledger: PipelineLedger,
     options: RunOptions,
     summary: TopicsRunSummary,
-) -> tuple[list[str], dict[str, LedgerRecord]]:
-    """The keys still to do, newest first, and the propositions record of each document that has an output.
+) -> dict[str, LedgerRecord]:
+    """The propositions record of each document still to do, newest first, keyed by document key.
 
     Counts what it leaves out in `summary`.
     """
@@ -100,22 +100,23 @@ def _find_pending(
     }
     todo: list[str] = pending(versions, ledger.records(source, Stage.TOPICS), retry_failed=options.retry_failed)
     summary.already_done = len(versions) - len(todo)
-    return todo, with_output
+    return {key: with_output[key] for key in todo}
 
 
 def _read_pending(
-    todo: list[str],
-    with_output: dict[str, LedgerRecord],
+    pending_records: dict[str, LedgerRecord],
     read_output: PropositionsReader,
     options: RunOptions,
     summary: TopicsRunSummary,
 ) -> Iterator[PropositionsOutput]:
-    """Read the pending documents' propositions outputs one at a time, as far as the limit. Counts what it skips."""
+    """Read the pending documents' propositions outputs one at a time, as far as the limit.
+
+    Counts what it skips in `summary`, which it updates as the caller takes each document.
+    """
     wanted: set[str] | None = None if options.departments is None else {name_key(d) for d in options.departments}
-    for key in todo:
+    for key, record in pending_records.items():
         if options.limit is not None and summary.attempted >= options.limit:
             break
-        record: LedgerRecord = with_output[key]
         try:
             output: PropositionsOutput = read_output(record.output_location)
         except OutputMissingError:
@@ -126,7 +127,7 @@ def _read_pending(
             logger.warning("propositions output of %s is at version %s, not %s", key, output.version, record.version)
             summary.propositions_missing.append(key)
             continue
-        if wanted is not None and name_key(_department(output)) not in wanted:
+        if wanted is not None and name_key(_read_department(output)) not in wanted:
             summary.other_department += 1
             continue
         summary.attempted += 1
@@ -134,8 +135,8 @@ def _read_pending(
 
 
 @dataclass(frozen=True)
-class _Output:
-    """Where and how a run writes and records each document."""
+class _DocumentRecorder:
+    """Writes each document's output and records the document as done or failed in the ledger."""
 
     source: str
     ledger: PipelineLedger
@@ -144,71 +145,85 @@ class _Output:
     fingerprint: str
     code_version: str
 
+    def fail(self, document: PropositionsOutput, reason: str) -> None:
+        """Record that the document failed and why."""
+        logger.warning("%s failed: %s", document.key, reason)
+        self.ledger.record(
+            [
+                LedgerRecord.failed(
+                    self.source,
+                    Stage.TOPICS,
+                    document.key,
+                    document.version,
+                    code_version=self.code_version,
+                    reason=reason,
+                )
+            ]
+        )
 
-def _fail_document(out: _Output, document: PropositionsOutput, reason: str, summary: TopicsRunSummary) -> None:
-    """Record that the document failed and why, and count it."""
-    logger.warning("%s failed: %s", document.key, reason)
-    summary.failed.append((document.key, reason))
-    out.ledger.record(
-        [
-            LedgerRecord.failed(
-                out.source, Stage.TOPICS, document.key, document.version, code_version=out.code_version, reason=reason
-            )
-        ]
-    )
+    def write_done(self, document: PropositionsOutput, nodes: list[TextNode]) -> None:
+        """Write the document's output, then record it as done. A failed write records nothing."""
+        result = TopicsOutput(
+            key=document.key,
+            source_name=self.source,
+            version=document.version,
+            fingerprint=self.fingerprint,
+            code_version=self.code_version,
+            topics_extracted_at=datetime.now(tz=UTC).isoformat(),
+            chunks=[node.to_dict() for node in nodes],
+        )
+        output_key = f"{self.source}/{document.key}.json"
+        self.writer.write(output_key, asdict(result))
+        self.ledger.record(
+            [
+                LedgerRecord.done(
+                    self.source,
+                    Stage.TOPICS,
+                    document.key,
+                    document.version,
+                    code_version=self.code_version,
+                    output_location=f"{self.output_root}/{output_key}",
+                )
+            ]
+        )
 
 
-def _write_and_record(out: _Output, document: PropositionsOutput, nodes: list[TextNode]) -> None:
-    """Write the document's output, then record it as done. A failed write records nothing."""
-    result = TopicsOutput(
-        key=document.key,
-        source_name=out.source,
-        version=document.version,
-        fingerprint=out.fingerprint,
-        code_version=out.code_version,
-        topics_extracted_at=datetime.now(tz=UTC).isoformat(),
-        chunks=[node.to_dict() for node in nodes],
-    )
-    output_key = f"{out.source}/{document.key}.json"
-    out.writer.write(output_key, asdict(result))
-    out.ledger.record(
-        [
-            LedgerRecord.done(
-                out.source,
-                Stage.TOPICS,
-                document.key,
-                document.version,
-                code_version=out.code_version,
-                output_location=f"{out.output_root}/{output_key}",
-            )
-        ]
-    )
+def _extract_document_topics(nodes: list[TextNode], extract: ExtractTopics) -> list[TextNode]:
+    """Ask the model for each chunk's topics and add them to the chunk's metadata.
+
+    Returns:
+        The same nodes, each with its topic collection under `TOPICS_METADATA_KEY`.
+
+    Raises:
+        DocumentExtractionError: The model rejects a chunk, or no chunk has any topic.
+        RuntimeError: `extract` gives a different number of results than chunks.
+    """
+    collections: list[dict[str, Any]] = extract(nodes)
+    if len(collections) != len(nodes):
+        raise RuntimeError(f"extract gave {len(collections)} results for {len(nodes)} chunks")
+    if not any(collection.get("topics") for collection in collections):
+        raise DocumentExtractionError("no topics")
+    for node, collection in zip(nodes, collections, strict=True):
+        node.metadata[TOPICS_METADATA_KEY] = collection
+    return nodes
 
 
-def _extract_document(
-    out: _Output, document: PropositionsOutput, extract: ExtractTopics, summary: TopicsRunSummary
+def _process_document(
+    recorder: _DocumentRecorder, document: PropositionsOutput, extract: ExtractTopics, summary: TopicsRunSummary
 ) -> None:
-    """Ask the model about one document's chunks, then write and record it, or record why it failed."""
+    """Extract one document's topics, then write and record it, or record why it failed."""
     nodes: list[TextNode] = [TextNode.from_dict(dict(chunk)) for chunk in document.chunks]
     summary.chunks += len(nodes)
     try:
-        collections: list[dict[str, Any]] = extract(nodes)
+        nodes = _extract_document_topics(nodes, extract)
     except DocumentExtractionError as error:
-        _fail_document(out, document, str(error), summary)
+        summary.failed.append((document.key, str(error)))
+        recorder.fail(document, str(error))
         return
-    if len(collections) != len(nodes):
-        raise RuntimeError(f"extract gave {len(collections)} results for {len(nodes)} chunks")
 
-    count: int = sum(len(collection.get("topics", [])) for collection in collections)
-    if count == 0:
-        _fail_document(out, document, "no topics", summary)
-        return
-    for node, collection in zip(nodes, collections, strict=True):
-        node.metadata[TOPICS_METADATA_KEY] = collection
-
-    _write_and_record(out, document, nodes)
+    recorder.write_done(document, nodes)
     summary.done += 1
-    summary.topics += count
+    summary.topics += sum(len(node.metadata[TOPICS_METADATA_KEY].get("topics", [])) for node in nodes)
 
 
 def run_topics_stage(
@@ -232,7 +247,7 @@ def run_topics_stage(
         ledger: This stage's ledger for the run (see `open_ledger`).
         writer: Where outputs go. It is given `{source}/{document key}.json`.
         output_root: Prefix of the output location recorded in the ledger.
-        extract: Gives each chunk's topic collection, in order (a `dia.extraction.topics.Topicer`). Raises
+        extract: Gives each chunk's topic collection, in order (a `dia.extraction.topics.ChunkTopicExtractor`). Raises
             `DocumentExtractionError` for a chunk the model rejects, which fails that document; anything
             else it raises stops the run.
         fingerprint: Of the model settings, prompt and classifications `extract` uses, recorded in each output.
@@ -248,11 +263,18 @@ def run_topics_stage(
             raises. Documents recorded before the error stay recorded.
     """
     summary = TopicsRunSummary()
-    todo, with_output = _find_pending(source, propositions_records, ledger, options, summary)
-    out = _Output(source, ledger, writer, output_root, fingerprint, code_version)
+    pending_records = _find_pending(source, propositions_records, ledger, options, summary)
+    recorder = _DocumentRecorder(
+        source=source,
+        ledger=ledger,
+        writer=writer,
+        output_root=output_root,
+        fingerprint=fingerprint,
+        code_version=code_version,
+    )
 
-    for document in _read_pending(todo, with_output, read_output, options, summary):
-        _extract_document(out, document, extract, summary)
+    for document in _read_pending(pending_records, read_output, options, summary):
+        _process_document(recorder, document, extract, summary)
     return summary
 
 
@@ -317,10 +339,10 @@ def estimate_topics_run(
         The chunks and characters the run would send, and the documents found.
     """
     summary = TopicsRunSummary()
-    todo, with_output = _find_pending(source, propositions_records, ledger, options, summary)
+    pending_records = _find_pending(source, propositions_records, ledger, options, summary)
     around_each_chunk: int = len(PROMPT_TEMPLATE) + len("\n".join(entity_classifications))
     chunks = characters = 0
-    for document in _read_pending(todo, with_output, read_output, options, summary):
+    for document in _read_pending(pending_records, read_output, options, summary):
         chunks += len(document.chunks)
         characters += sum(_chunk_characters(chunk) + around_each_chunk for chunk in document.chunks)
     return TopicsEstimate(summary, chunks, characters, model)

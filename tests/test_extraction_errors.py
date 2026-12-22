@@ -1,9 +1,10 @@
 """Tests for dia.extraction.errors."""
 
+import pytest
 from botocore.exceptions import ClientError
 from graphrag_toolkit.lexical_graph.errors import ModelError
 
-from dia.extraction.errors import DocumentExtractionError, rejected_as_invalid
+from dia.extraction.errors import DocumentExtractionError, raise_as_document_error
 
 
 def _wrapped(code: str, message: str = "nope") -> ModelError:
@@ -18,15 +19,27 @@ def _wrapped(code: str, message: str = "nope") -> ModelError:
 
 
 def test_a_validation_error_from_bedrock_fails_the_document_with_its_message():
-    result = rejected_as_invalid(_wrapped("ValidationException", "too long"))
+    error = _wrapped("ValidationException", "too long")
 
-    assert isinstance(result, DocumentExtractionError)
-    assert str(result) == "too long"
+    with pytest.raises(DocumentExtractionError, match="too long") as raised:
+        raise_as_document_error(error)
 
-
-def test_any_other_bedrock_error_is_left_to_stop_the_run():
-    assert rejected_as_invalid(_wrapped("ThrottlingException")) is None
+    assert raised.value.__cause__ is error
 
 
-def test_an_error_with_no_bedrock_error_behind_it_is_left_to_stop_the_run():
-    assert rejected_as_invalid(ModelError("network down")) is None
+def test_any_other_bedrock_error_is_raised_as_it_is_to_stop_the_run():
+    error = _wrapped("ThrottlingException")
+
+    with pytest.raises(ModelError) as raised:
+        raise_as_document_error(error)
+
+    assert raised.value is error
+
+
+def test_an_error_with_no_bedrock_error_behind_it_is_raised_as_it_is_to_stop_the_run():
+    error = ModelError("network down")
+
+    with pytest.raises(ModelError) as raised:
+        raise_as_document_error(error)
+
+    assert raised.value is error
